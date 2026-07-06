@@ -1,0 +1,24 @@
+[project]
+name = "apex-main"
+version = "0.8.0"
+description = "Project Apex 主入口与集成：应用初始化、模块集成、事件总线、版本管理与数据迁移、命令行入口。"
+requires-python = ">=3.12"
+readme = "README.md"
+dependencies = [
+    "apex-config",
+    "apex-db",
+    "apex-backup",
+    "apex-seed",
+    "apex-jobqueue",
+    "apex-logger",
+]
+
+[project.scripts]
+apex = "apex_main.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["apex_main"]

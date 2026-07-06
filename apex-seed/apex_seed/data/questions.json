@@ -1,0 +1,541 @@
+[
+  {
+    "content": "已知集合 $A=\\{x\\mid x^2-3x+2=0\\}$，$B=\\{1,2,3\\}$，求 $A\\cap B$。",
+    "answer": "$\\{1,2\\}$",
+    "category": "集合与逻辑",
+    "sub_category": "集合运算",
+    "difficulty": 0.2,
+    "is_classic": true,
+    "knowledge": [
+      "交并补运算"
+    ],
+    "tags": [
+      "基础题",
+      "课本例题"
+    ],
+    "solutions": [
+      {
+        "method_name": "直接求解",
+        "method_type": "通用解",
+        "is_optimal": true,
+        "content": "解方程得 $A=\\{1,2\\}$，与 $B$ 取交集得 $\\{1,2\\}$。"
+      }
+    ]
+  },
+  {
+    "content": "判断「$x>2$」是「$x>1$」的什么条件。",
+    "answer": "充分不必要条件",
+    "category": "集合与逻辑",
+    "sub_category": "充分必要条件",
+    "difficulty": 0.3,
+    "is_classic": true,
+    "knowledge": [
+      "充分必要条件"
+    ],
+    "tags": [
+      "易错题"
+    ],
+    "solutions": [
+      {
+        "method_name": "集合包含法",
+        "method_type": "通用解",
+        "is_optimal": true,
+        "content": "$\\{x\\mid x>2\\}\\subsetneq\\{x\\mid x>1\\}$，故为充分不必要。"
+      }
+    ]
+  },
+  {
+    "content": "判断函数 $f(x)=x^3+x$ 的奇偶性与单调性。",
+    "answer": "奇函数，在 R 上单调递增",
+    "category": "函数",
+    "sub_category": "函数性质",
+    "difficulty": 0.4,
+    "is_classic": true,
+    "knowledge": [
+      "奇偶性",
+      "单调性"
+    ],
+    "tags": [
+      "基础题",
+      "高考真题"
+    ],
+    "solutions": [
+      {
+        "method_name": "定义法",
+        "method_type": "通用解",
+        "is_optimal": true,
+        "content": "$f(-x)=-f(x)$ 为奇函数；$f'(x)=3x^2+1>0$ 故递增。"
+      },
+      {
+        "method_name": "导数法",
+        "method_type": "最优解",
+        "is_optimal": false,
+        "content": "由 $f'(x)=3x^2+1>0$ 直接得单调递增。"
+      }
+    ]
+  },
+  {
+    "content": "求函数 $f(x)=\\lg(x-1)$ 的定义域。",
+    "answer": "$(1,+\\infty)$",
+    "category": "函数",
+    "sub_category": "基本初等函数",
+    "difficulty": 0.2,
+    "knowledge": [
+      "对数函数"
+    ],
+    "tags": [
+      "送分题"
+    ],
+    "solutions": [
+      {
+        "method_name": "真数大于零",
+        "method_type": "通用解",
+        "is_optimal": true,
+        "content": "要求 $x-1>0$，即 $x>1$。"
+      }
+    ]
+  },
+  {
+    "content": "已知 $f(x)$ 为定义在 R 上的偶函数，且在 $[0,+\\infty)$ 上递增，比较 $f(-2)$ 与 $f(3)$。",
+    "answer": "$f(-2)<f(3)$",
+    "category": "函数",
+    "sub_category": "函数性质",
+    "difficulty": 0.5,
+    "is_classic": true,
+    "is_mother_question": true,
+    "knowledge": [
+      "奇偶性",
+      "单调性"
+    ],
+    "tags": [
+      "好题",
+      "数形结合"
+    ],
+    "solutions": [
+      {
+        "method_name": "偶函数转化",
+        "method_type": "通用解",
+        "is_optimal": true,
+        "content": "$f(-2)=f(2)$，由递增 $f(2)<f(3)$。"
+      }
+    ]
+  },
+  {
+    "content": "化简 $\\sin x+\\sqrt{3}\\cos x$ 为一个正弦型函数。",
+    "answer": "$2\\sin(x+\\frac{\\pi}{3})$",
+    "category": "三角函数",
+    "sub_category": "三角恒等变换",
+    "difficulty": 0.5,
+    "is_classic": true,
+    "is_mother_question": true,
+    "knowledge": [
+      "和差角公式",
+      "正弦型函数"
+    ],
+    "tags": [
+      "好题",
+      "高考真题"
+    ],
+    "solutions": [
+      {
+        "method_name": "辅助角公式",
+        "method_type": "最优解",
+        "is_optimal": true,
+        "content": "$=2(\\frac12\\sin x+\\frac{\\sqrt3}{2}\\cos x)=2\\sin(x+\\frac{\\pi}{3})$。"
+      }
+    ]
+  },
+  {
+    "content": "在 $\\triangle ABC$ 中，$a=2,b=\\sqrt{3},A=\\frac{\\pi}{3}$，求 $B$。",
+    "answer": "$B=\\frac{\\pi}{4}$ 或 ... （由正弦定理）",
+    "category": "三角函数",
+    "sub_category": "解三角形",
+    "difficulty": 0.6,
+    "knowledge": [
+      "解三角形"
+    ],
+    "tags": [
+      "中档题",
+      "易错题"
+    ],
+    "solutions": [
+      {
+        "method_name": "正弦定理",
+        "method_type": "通用解",
+        "is_optimal": true,
+        "content": "$\\frac{a}{\\sin A}=\\frac{b}{\\sin B}$ 解得 $\\sin B$ 后讨论。"
+      }
+    ]
+  },
+  {
+    "content": "求 $\\cos 2\\alpha$，已知 $\\sin\\alpha=\\frac{3}{5}$（$\\alpha$ 为锐角）。",
+    "answer": "$\\frac{7}{25}$",
+    "category": "三角函数",
+    "sub_category": "三角恒等变换",
+    "difficulty": 0.4,
+    "knowledge": [
+      "二倍角公式"
+    ],
+    "tags": [
+      "基础题"
+    ],
+    "solutions": [
+      {
+        "method_name": "二倍角公式",
+        "method_type": "通用解",
+        "is_optimal": true,
+        "content": "$\\cos2\\alpha=1-2\\sin^2\\alpha=1-\\frac{18}{25}=\\frac{7}{25}$。"
+      }
+    ]
+  },
+  {
+    "content": "等差数列 $\\{a_n\\}$ 中 $a_1=1,d=2$，求 $S_{10}$。",
+    "answer": "100",
+    "category": "数列",
+    "sub_category": "等差数列",
+    "difficulty": 0.3,
+    "is_classic": true,
+    "knowledge": [
+      "等差通项与求和"
+    ],
+    "tags": [
+      "基础题"
+    ],
+    "solutions": [
+      {
+        "method_name": "求和公式",
+        "method_type": "通用解",
+        "is_optimal": true,
+        "content": "$S_{10}=10\\times1+\\frac{10\\times9}{2}\\times2=100$。"
+      }
+    ]
+  },
+  {
+    "content": "求 $\\sum_{n=1}^{N} n\\cdot 2^n$。",
+    "answer": "$(N-1)2^{N+1}+2$",
+    "category": "数列",
+    "sub_category": "数列求和方法",
+    "difficulty": 0.7,
+    "is_classic": true,
+    "is_mother_question": true,
+    "knowledge": [
+      "错位相减法"
+    ],
+    "tags": [
+      "压轴题",
+      "高考真题"
+    ],
+    "solutions": [
+      {
+        "method_name": "错位相减",
+        "method_type": "最优解",
+        "is_optimal": true,
+        "content": "设 $S=\\sum n2^n$，$2S-S$ 错位相减化简得结果。"
+      }
+    ]
+  },
+  {
+    "content": "求 $\\sum_{n=1}^{N}\\frac{1}{n(n+1)}$。",
+    "answer": "$\\frac{N}{N+1}$",
+    "category": "数列",
+    "sub_category": "数列求和方法",
+    "difficulty": 0.6,
+    "knowledge": [
+      "裂项相消法"
+    ],
+    "tags": [
+      "好题"
+    ],
+    "solutions": [
+      {
+        "method_name": "裂项相消",
+        "method_type": "最优解",
+        "is_optimal": true,
+        "content": "$\\frac{1}{n(n+1)}=\\frac1n-\\frac1{n+1}$，相消得 $1-\\frac1{N+1}$。"
+      }
+    ]
+  },
+  {
+    "content": "已知 $x>0$，求 $x+\\frac{1}{x}$ 的最小值。",
+    "answer": "2",
+    "category": "不等式",
+    "sub_category": "基本不等式",
+    "difficulty": 0.4,
+    "is_classic": true,
+    "knowledge": [
+      "均值不等式"
+    ],
+    "tags": [
+      "基础题",
+      "易错题"
+    ],
+    "solutions": [
+      {
+        "method_name": "均值不等式",
+        "method_type": "最优解",
+        "is_optimal": true,
+        "content": "$x+\\frac1x\\ge2\\sqrt{x\\cdot\\frac1x}=2$，当 $x=1$ 取等。"
+      }
+    ]
+  },
+  {
+    "content": "解不等式 $x^2-5x+6<0$。",
+    "answer": "$(2,3)$",
+    "category": "不等式",
+    "sub_category": "不等式求解",
+    "difficulty": 0.3,
+    "knowledge": [
+      "一元二次不等式"
+    ],
+    "tags": [
+      "送分题"
+    ],
+    "solutions": [
+      {
+        "method_name": "因式分解",
+        "method_type": "通用解",
+        "is_optimal": true,
+        "content": "$(x-2)(x-3)<0$，故 $2<x<3$。"
+      }
+    ]
+  },
+  {
+    "content": "正方体 $ABCD\\text{-}A_1B_1C_1D_1$ 中，求异面直线 $AC$ 与 $BD_1$ 所成角。",
+    "answer": "$\\arccos\\frac{\\sqrt6}{6}$（按棱长计算）",
+    "category": "立体几何",
+    "sub_category": "空间向量法",
+    "difficulty": 0.7,
+    "is_classic": true,
+    "is_mother_question": true,
+    "knowledge": [
+      "二面角的向量求法"
+    ],
+    "tags": [
+      "压轴题",
+      "数形结合"
+    ],
+    "solutions": [
+      {
+        "method_name": "建系向量法",
+        "method_type": "最优解",
+        "is_optimal": true,
+        "content": "设棱长为 1 建系，用向量夹角公式计算。"
+      },
+      {
+        "method_name": "平移找角",
+        "method_type": "通用解",
+        "is_optimal": false,
+        "content": "平移直线构造平面角，用余弦定理求解。"
+      }
+    ]
+  },
+  {
+    "content": "证明：若直线 $l$ 垂直于平面 $\\alpha$ 内两条相交直线，则 $l\\perp\\alpha$。",
+    "answer": "（线面垂直判定定理）",
+    "category": "立体几何",
+    "sub_category": "空间位置关系",
+    "difficulty": 0.5,
+    "knowledge": [
+      "线面平行与垂直"
+    ],
+    "tags": [
+      "证明题",
+      "课本例题"
+    ],
+    "solutions": [
+      {
+        "method_name": "判定定理",
+        "method_type": "通用解",
+        "is_optimal": true,
+        "content": "由线面垂直判定定理直接得证。"
+      }
+    ]
+  },
+  {
+    "content": "求过点 $(1,2)$ 且与直线 $2x-y+1=0$ 平行的直线方程。",
+    "answer": "$2x-y=0$",
+    "category": "解析几何",
+    "sub_category": "直线与圆",
+    "difficulty": 0.3,
+    "knowledge": [
+      "直线方程"
+    ],
+    "tags": [
+      "基础题"
+    ],
+    "solutions": [
+      {
+        "method_name": "斜率相同",
+        "method_type": "通用解",
+        "is_optimal": true,
+        "content": "斜率为 2，代入点斜式得 $y-2=2(x-1)$。"
+      }
+    ]
+  },
+  {
+    "content": "椭圆 $\\frac{x^2}{4}+y^2=1$ 与直线 $y=x+m$ 相交于两点，求弦中点轨迹。",
+    "answer": "（点差法求得直线）",
+    "category": "解析几何",
+    "sub_category": "圆锥曲线",
+    "difficulty": 0.8,
+    "is_classic": true,
+    "is_mother_question": true,
+    "knowledge": [
+      "椭圆的标准方程"
+    ],
+    "tags": [
+      "压轴题",
+      "高考真题",
+      "设而不求"
+    ],
+    "solutions": [
+      {
+        "method_name": "设而不求",
+        "method_type": "最优解",
+        "is_optimal": true,
+        "content": "联立后用韦达定理表示中点坐标，消去 $m$。"
+      },
+      {
+        "method_name": "点差法",
+        "method_type": "巧解",
+        "is_optimal": false,
+        "content": "两点代入相减得中点与斜率关系。"
+      }
+    ]
+  },
+  {
+    "content": "求 $f(x)=x^3-3x$ 的极值。",
+    "answer": "极大值 $f(-1)=2$，极小值 $f(1)=-2$",
+    "category": "导数",
+    "sub_category": "导数应用",
+    "difficulty": 0.6,
+    "is_classic": true,
+    "is_mother_question": true,
+    "knowledge": [
+      "求极值与最值",
+      "导数与单调性"
+    ],
+    "tags": [
+      "好题",
+      "高考真题"
+    ],
+    "solutions": [
+      {
+        "method_name": "求导列表",
+        "method_type": "通用解",
+        "is_optimal": true,
+        "content": "$f'(x)=3x^2-3=0$ 得 $x=\\pm1$，列表判断极值。"
+      }
+    ]
+  },
+  {
+    "content": "若 $f(x)=x^2-a\\ln x$ 在 $(0,+\\infty)$ 上单调递增，求 $a$ 的取值范围。",
+    "answer": "$a\\le 0$",
+    "category": "导数",
+    "sub_category": "导数应用",
+    "difficulty": 0.8,
+    "is_classic": true,
+    "knowledge": [
+      "恒成立与零点问题"
+    ],
+    "tags": [
+      "压轴题",
+      "分离参数"
+    ],
+    "solutions": [
+      {
+        "method_name": "分离参数",
+        "method_type": "最优解",
+        "is_optimal": true,
+        "content": "$f'(x)=2x-\\frac{a}{x}\\ge0$ 恒成立，分离得 $a\\le2x^2$ 的最小值。"
+      }
+    ]
+  },
+  {
+    "content": "求 $f(x)=e^x-x$ 的最小值。",
+    "answer": "1",
+    "category": "导数",
+    "sub_category": "导数应用",
+    "difficulty": 0.5,
+    "knowledge": [
+      "求极值与最值"
+    ],
+    "tags": [
+      "中档题"
+    ],
+    "solutions": [
+      {
+        "method_name": "求导",
+        "method_type": "通用解",
+        "is_optimal": true,
+        "content": "$f'(x)=e^x-1=0$ 得 $x=0$，最小值 $f(0)=1$。"
+      }
+    ]
+  },
+  {
+    "content": "已知 $\\vec a=(1,2),\\vec b=(2,-1)$，求 $\\vec a\\cdot\\vec b$ 并判断夹角。",
+    "answer": "0，互相垂直",
+    "category": "向量",
+    "sub_category": "平面向量",
+    "difficulty": 0.3,
+    "is_classic": true,
+    "knowledge": [
+      "数量积运算"
+    ],
+    "tags": [
+      "基础题"
+    ],
+    "solutions": [
+      {
+        "method_name": "坐标法",
+        "method_type": "通用解",
+        "is_optimal": true,
+        "content": "$\\vec a\\cdot\\vec b=1\\times2+2\\times(-1)=0$，故垂直。"
+      }
+    ]
+  },
+  {
+    "content": "袋中 3 红 2 白，任取 2 球，求恰好 1 红 1 白的概率。",
+    "answer": "$\\frac{3}{5}$",
+    "category": "概率统计",
+    "sub_category": "概率",
+    "difficulty": 0.4,
+    "is_classic": true,
+    "knowledge": [
+      "古典概型"
+    ],
+    "tags": [
+      "基础题",
+      "高考真题"
+    ],
+    "solutions": [
+      {
+        "method_name": "古典概型",
+        "method_type": "通用解",
+        "is_optimal": true,
+        "content": "$\\frac{C_3^1C_2^1}{C_5^2}=\\frac{6}{10}=\\frac35$。"
+      }
+    ]
+  },
+  {
+    "content": "已知 $P(A)=0.6,P(B|A)=0.5$，求 $P(AB)$。",
+    "answer": "0.3",
+    "category": "概率统计",
+    "sub_category": "概率",
+    "difficulty": 0.5,
+    "knowledge": [
+      "条件概率"
+    ],
+    "tags": [
+      "中档题"
+    ],
+    "solutions": [
+      {
+        "method_name": "乘法公式",
+        "method_type": "通用解",
+        "is_optimal": true,
+        "content": "$P(AB)=P(A)P(B|A)=0.6\\times0.5=0.3$。"
+      }
+    ]
+  }
+]

@@ -1,0 +1,24 @@
+[project]
+name = "apex-socrates"
+version = "0.1.0"
+description = "Project Apex 动态脚手架引导导师：苏格拉底式引导、错误类型动态识别、5 级提示卡壳兜底、认知锚定集成。"
+requires-python = ">=3.12"
+readme = "README.md"
+dependencies = [
+    "apex-db",
+    "apex-math",
+    "apex-deepseek",
+    "apex-mistakes",
+    "apex-jobqueue",
+    "apex-logger",
+]
+
+[project.optional-dependencies]
+ui = ["streamlit>=1.30"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["apex_socrates"]

@@ -1,0 +1,2172 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Apex — 数学满分系统</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.10/dist/katex.min.css">
+<script src="https://cdn.jsdelivr.net/npm/katex@0.16.10/dist/katex.min.js"></script>
+<script>
+  // MathJax 备用方案（KaTeX 加载失败时自动启用）
+  window._mathEngine = 'katex';
+  window._mathReady = false;
+  window._mathQueue = [];
+  
+  function _checkKatex() {
+    if (typeof katex === 'undefined') {
+      console.warn('KaTeX 加载失败，切换到 MathJax');
+      window._mathEngine = 'mathjax';
+      // 加载 MathJax
+      const script = document.createElement('script');
+      script.src = 'https://cdnjs.cloudflare.com/ajax/libs/mathjax/3.2.2/es5/tex-mml-chtml.js';
+      script.onload = () => {
+        window.MathJax = {
+          tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']] },
+          svg: { fontCache: 'global' },
+          options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+        };
+        window._mathReady = true;
+        window._mathQueue.forEach(cb => cb());
+        window._mathQueue = [];
+      };
+      document.head.appendChild(script);
+    } else {
+      window._mathReady = true;
+      window._mathQueue.forEach(cb => cb());
+      window._mathQueue = [];
+    }
+  }
+  
+  function whenMathReady(cb) {
+    if (window._mathReady) cb();
+    else window._mathQueue.push(cb);
+  }
+  
+  // 页面加载完成后检查
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', _checkKatex);
+  } else {
+    _checkKatex();
+  }
+</script>
+<style>
+:root {
+  --bg: #0b0c0f;
+  --surface: #111318;
+  --surface-rise: #161b22;
+  --border: rgba(255,255,255,.06);
+  --border-glow: rgba(59,130,246,.18);
+  --text: #f8fafc;
+  --text-dim: #94a3b8;
+  --text-muted: #64748b;
+  --blue: #3b82f6;
+  --blue-dim: #2563eb;
+  --emerald: #10b981;
+  --rose: #ef4444;
+  --amber: #f59e0b;
+  --violet: #8b5cf6;
+  --radius-sm: .5rem;
+  --radius: .75rem;
+  --radius-lg: 1rem;
+  --radius-xl: 1.25rem;
+  --transition: .2s cubic-bezier(.4,0,.2,1);
+  --glass-bg: rgba(17,19,24,.75);
+  --glass-blur: blur(18px);
+  --shadow-sm: 0 1px 2px rgba(0,0,0,.3);
+  --shadow: 0 4px 12px rgba(0,0,0,.25);
+  --shadow-lg: 0 8px 24px rgba(0,0,0,.35);
+  /* 数学学习软件专用色 */
+  --math-success: #22c55e;
+  --math-warning: #eab308;
+  --math-error: #ef4444;
+  --math-info: #06b6d4;
+}
+
+/* 浅色主题 */
+:root[data-theme="light"] {
+  --bg: #f8fafc;
+  --surface: #ffffff;
+  --surface-rise: #f1f5f9;
+  --border: rgba(0,0,0,.08);
+  --border-glow: rgba(59,130,246,.25);
+  --text: #0f172a;
+  --text-dim: #475569;
+  --text-muted: #94a3b8;
+  --blue: #2563eb;
+  --blue-dim: #1d4ed8;
+  --emerald: #059669;
+  --rose: #dc2626;
+  --amber: #d97706;
+  --violet: #7c3aed;
+  --glass-bg: rgba(255,255,255,.8);
+  --glass-blur: blur(18px);
+  --shadow-sm: 0 1px 2px rgba(0,0,0,.05);
+  --shadow: 0 4px 12px rgba(0,0,0,.08);
+  --shadow-lg: 0 8px 24px rgba(0,0,0,.12);
+  --math-success: #16a34a;
+  --math-warning: #ca8a04;
+  --math-error: #dc2626;
+  --math-info: #0891b2;
+}
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0 }
+html, body { height: 100%; background: var(--bg); color: var(--text); font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Helvetica Neue", "Noto Sans SC", sans-serif; -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; }
+body { overflow: hidden }
+#app { display: flex; height: 100vh }
+
+/* ── Sidebar ── */
+#sidebar {
+  width: 240px; flex-shrink: 0; background: var(--glass-bg);
+  backdrop-filter: var(--glass-blur); -webkit-backdrop-filter: var(--glass-blur);
+  border-right: 1px solid var(--border); display: flex; flex-direction: column;
+  z-index: 40; transition: transform var(--transition);
+}
+.sidebar-header { padding: 1.25rem 1.5rem; display: flex; align-items: center; gap: .625rem }
+.sidebar-logo {
+  width: 36px; height: 36px; border-radius: var(--radius);
+  background: linear-gradient(135deg, var(--blue), var(--blue-dim));
+  display: flex; align-items: center; justify-content: center;
+  font-weight: 700; font-size: 1.15rem; color: #fff;
+  box-shadow: 0 0 18px rgba(59,130,246,.3);
+}
+.sidebar-title { font-weight: 600; font-size: .95rem; letter-spacing: -.01em }
+.sidebar-sub { font-size: .65rem; color: var(--text-muted); margin-top: 1px }
+#nav { flex: 1; padding: .5rem .625rem; display: flex; flex-direction: column; gap: 2px }
+.nav-link {
+  display: flex; align-items: center; gap: .625rem; padding: .6rem .75rem;
+  border-radius: var(--radius-sm); font-size: .82rem; color: var(--text-dim);
+  text-decoration: none; transition: all var(--transition); position: relative;
+  cursor: pointer; user-select: none;
+}
+.nav-link:hover { background: rgba(255,255,255,.04); color: var(--text) }
+.nav-link.active {
+  background: rgba(59,130,246,.1); color: var(--blue);
+  box-shadow: inset 2px 0 0 var(--blue);
+}
+.nav-link svg { width: 18px; height: 18px; flex-shrink: 0 }
+.nav-icon { opacity: .7; transition: opacity var(--transition) }
+.nav-link.active .nav-icon, .nav-link:hover .nav-icon { opacity: 1 }
+.sidebar-footer { padding: .75rem 1rem; border-top: 1px solid var(--border) }
+.xp-mini { background: var(--surface); border-radius: var(--radius-sm); padding: .625rem .75rem }
+.xp-mini-row { display: flex; justify-content: space-between; font-size: .7rem; color: var(--text-muted); margin-bottom: .375rem }
+.xp-mini-bar { height: 4px; background: var(--surface-rise); border-radius: 2px; overflow: hidden }
+.xp-mini-fill { height: 100%; background: var(--blue); border-radius: 2px; transition: width .5s ease }
+
+/* ── Main ── */
+#main {
+  flex: 1; overflow: hidden; display: flex; flex-direction: column; min-width: 0;
+  background: radial-gradient(ellipse at 50% 0%, rgba(59,130,246,.03) 0%, transparent 60%);
+}
+#header {
+  padding: .875rem 2rem; display: flex; align-items: center; justify-content: space-between;
+  border-bottom: 1px solid var(--border);
+  background: var(--glass-bg); backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur); z-index: 30; position: sticky; top: 0;
+}
+#page-title { font-size: 1.1rem; font-weight: 600; letter-spacing: -.01em; transition: all .2s ease }
+.badges { display: flex; gap: .5rem }
+.badge {
+  font-size: .65rem; padding: .25rem .625rem; border-radius: 99px;
+  font-weight: 500; display: none;
+}
+.badge.ollama { display: block; background: rgba(16,185,129,.1); color: var(--emerald); border: 1px solid rgba(16,185,129,.2) }
+.badge.deepseek { display: block; background: rgba(59,130,246,.1); color: var(--blue); border: 1px solid rgba(59,130,246,.18) }
+
+#content { flex: 1; overflow-y: auto; padding: 1.5rem 2rem 3rem; max-width: 1200px; margin: 0 auto; width: 100%; transition: opacity .15s ease, transform .15s ease }
+
+/* ── Cards ── */
+.card {
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: var(--radius-lg); padding: 1.25rem; transition: all var(--transition);
+  box-shadow: var(--shadow-sm);
+}
+.card:hover { 
+  border-color: var(--border-glow); 
+  box-shadow: var(--shadow);
+  transform: translateY(-1px);
+}
+.card:active {
+  transform: translateY(0);
+}
+.quick-action:hover {
+  border-color: var(--blue);
+  box-shadow: 0 0 20px rgba(59,130,246,.15), var(--shadow);
+  transform: translateY(-2px);
+}
+.quick-action:active {
+  transform: translateY(0);
+}
+.btn-lg {
+  padding: .625rem 1.25rem;
+  font-size: .9rem;
+  border-radius: var(--radius);
+}
+
+/* ── 心理学级别的微交互 ── */
+.btn-primary {
+  position: relative;
+  overflow: hidden;
+}
+.btn-primary::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 0;
+  height: 0;
+  background: rgba(255,255,255,.2);
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  transition: width .4s ease, height .4s ease;
+}
+.btn-primary:active::after {
+  width: 200px;
+  height: 200px;
+  transition: width 0s, height 0s;
+}
+
+/* 数字跳动动画 */
+@keyframes countUp {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.stat-value {
+  animation: countUp .5s ease both;
+}
+
+/* 进度条光泽效果 */
+.progress-fill {
+  position: relative;
+  overflow: hidden;
+}
+.progress-fill::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: -100%;
+  width: 100%;
+  height: 100%;
+  background: linear-gradient(90deg, transparent, rgba(255,255,255,.2), transparent);
+  animation: shimmer 2s infinite;
+}
+
+/* 专注模式 */
+.focus-mode .sidebar {
+  transform: translateX(-100%);
+}
+.focus-mode #main {
+  margin-left: 0;
+}
+
+/* 计时器 */
+.timer-display {
+  font-size: 3rem;
+  font-weight: 200;
+  letter-spacing: -.02em;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+.timer-label {
+  font-size: .75rem;
+  color: var(--text-muted);
+  text-align: center;
+  margin-top: .25rem;
+}
+
+/* 呼吸动画（用于专注模式） */
+@keyframes breathe {
+  0%, 100% { transform: scale(1); opacity: .8; }
+  50% { transform: scale(1.05); opacity: 1; }
+}
+.breathe {
+  animation: breathe 4s ease-in-out infinite;
+}
+
+/* 成功脉冲效果 */
+@keyframes successPulse {
+  0% { box-shadow: 0 0 0 0 rgba(16,185,129,.4); }
+  70% { box-shadow: 0 0 0 10px rgba(16,185,129,0); }
+  100% { box-shadow: 0 0 0 0 rgba(16,185,129,0); }
+}
+.success-pulse {
+  animation: successPulse 1s ease;
+}
+
+/* 打字机效果 */
+@keyframes typewriter {
+  from { width: 0; }
+  to { width: 100%; }
+}
+
+/* 浮动动画 */
+@keyframes float {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-5px); }
+}
+.float {
+  animation: float 3s ease-in-out infinite;
+}
+
+/* 渐入动画（用于列表项） */
+@keyframes fadeInUp {
+  from { opacity: 0; transform: translateY(15px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.fade-in-up {
+  animation: fadeInUp .4s ease both;
+}
+
+/* 搜索框样式 */
+.search-box {
+  position: relative;
+}
+.search-box input {
+  padding-left: 2.25rem;
+}
+.search-icon {
+  position: absolute;
+  left: .75rem;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--text-muted);
+  pointer-events: none;
+}
+
+/* 徽章悬停效果 */
+.badge {
+  transition: all var(--transition);
+  cursor: default;
+}
+.badge:hover {
+  transform: scale(1.05);
+}
+
+.card-glow { 
+  border-color: var(--border-glow); 
+  box-shadow: 0 0 20px rgba(59,130,246,.1), var(--shadow-sm);
+}
+.stat-card { text-align: left }
+.stat-label { font-size: .7rem; color: var(--text-muted); text-transform: uppercase; letter-spacing: .05em; margin-bottom: .25rem }
+.stat-value { font-size: 1.75rem; font-weight: 700; display: flex; align-items: baseline; gap: .25rem }
+.stat-unit { font-size: .75rem; color: var(--text-muted); font-weight: 400 }
+
+/* ── Progress ── */
+.progress-bar { height: 6px; background: var(--surface-rise); border-radius: 3px; overflow: hidden; margin-top: .375rem }
+.progress-fill { height: 100%; border-radius: 3px; transition: width .5s ease }
+.progress-fill.green { background: var(--emerald) }
+.progress-fill.amber { background: var(--amber) }
+.progress-fill.rose { background: var(--rose) }
+.progress-fill.blue { background: var(--blue) }
+
+/* ── SVG Ring ── */
+.ring-wrap { width: 120px; height: 120px; position: relative; margin: 0 auto }
+.ring-svg { width: 100%; height: 100%; transform: rotate(-90deg) }
+.ring-bg { fill: none; stroke: var(--surface-rise); stroke-width: 6 }
+.ring-fg { fill: none; stroke: var(--blue); stroke-width: 6; stroke-linecap: round; transition: stroke-dashoffset .7s ease }
+.ring-center { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center }
+.ring-value { font-size: 1.5rem; font-weight: 700 }
+
+/* ── Buttons ── */
+.btn {
+  display: inline-flex; align-items: center; gap: .375rem; padding: .5rem 1rem;
+  border-radius: var(--radius-sm); font-size: .8rem; font-weight: 500; cursor: pointer;
+  border: none; transition: all var(--transition); white-space: nowrap;
+  user-select: none; -webkit-user-select: none;
+}
+.btn:active { transform: scale(.97) }
+.btn-primary { 
+  background: linear-gradient(135deg, var(--blue), var(--blue-dim)); 
+  color: #fff; 
+  box-shadow: 0 2px 8px rgba(37,99,235,.25);
+}
+.btn-primary:hover { 
+  box-shadow: 0 4px 16px rgba(37,99,235,.4); 
+  transform: translateY(-1px);
+}
+.btn-primary:active { transform: translateY(0) scale(.97) }
+.btn-ghost { 
+  background: transparent; 
+  color: var(--text-dim); 
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+.btn-ghost:hover { 
+  background: var(--surface-rise); 
+  color: var(--text); 
+  border-color: rgba(59,130,246,.3);
+}
+.btn-ghost.active { 
+  background: rgba(59,130,246,.1); 
+  color: var(--blue); 
+  border-color: rgba(59,130,246,.35);
+}
+.btn-sm { padding: .35rem .7rem; font-size: .7rem }
+.btn-danger {
+  background: linear-gradient(135deg, var(--rose), #dc2626);
+  color: #fff;
+  box-shadow: 0 2px 8px rgba(239,68,68,.25);
+}
+.btn-danger:hover {
+  box-shadow: 0 4px 16px rgba(239,68,68,.35);
+  transform: translateY(-1px);
+}
+.btn-success {
+  background: linear-gradient(135deg, var(--emerald), #059669);
+  color: #fff;
+  box-shadow: 0 2px 8px rgba(16,185,129,.25);
+}
+.btn-success:hover {
+  box-shadow: 0 4px 16px rgba(16,185,129,.35);
+  transform: translateY(-1px);
+}
+
+/* ── Inputs ── */
+input, textarea, select {
+  background: var(--surface-rise); border: 1px solid var(--border);
+  border-radius: var(--radius-sm); padding: .55rem .75rem; font-size: .82rem;
+  color: var(--text); outline: none; font-family: inherit; transition: border var(--transition);
+  width: 100%;
+}
+input:focus, textarea:focus, select:focus { border-color: var(--blue); box-shadow: 0 0 0 3px rgba(59,130,246,.08) }
+textarea { resize: vertical; line-height: 1.6 }
+select { appearance: none; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' fill='%2364748b'%3E%3Cpath d='M5 7L1 3h8z'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right .625rem center; padding-right: 2rem }
+
+/* ── Grids ── */
+.grid { display: grid; gap: 1rem }
+.grid-4 { grid-template-columns: repeat(4, 1fr) }
+.grid-2 { grid-template-columns: repeat(2, 1fr) }
+.grid-3 { grid-template-columns: repeat(3, 1fr) }
+.grid-main { grid-template-columns: 2fr 1fr }
+
+/* ── Section ── */
+.section { margin-bottom: 1.25rem }
+.section-title { font-size: .85rem; font-weight: 600; color: var(--text-dim); margin-bottom: .75rem; letter-spacing: .01em }
+
+/* ── Animations ── */
+@keyframes fadeIn {
+  from { opacity: 0; transform: translateY(8px) }
+  to { opacity: 1; transform: translateY(0) }
+}
+@keyframes slideUp {
+  from { opacity: 0; transform: translateY(20px) }
+  to { opacity: 1; transform: translateY(0) }
+}
+@keyframes scaleIn {
+  from { opacity: 0; transform: scale(.95) }
+  to { opacity: 1; transform: scale(1) }
+}
+@keyframes shimmer {
+  0% { background-position: 200% 0 }
+  100% { background-position: -200% 0 }
+}
+@keyframes pulse {
+  0%, 100% { opacity: 1 }
+  50% { opacity: .5 }
+}
+.page-enter { animation: fadeIn .3s ease both }
+.card-enter { animation: slideUp .35s ease both }
+.card-enter:nth-child(1) { animation-delay: 0s }
+.card-enter:nth-child(2) { animation-delay: .05s }
+.card-enter:nth-child(3) { animation-delay: .1s }
+.card-enter:nth-child(4) { animation-delay: .15s }
+.card-enter:nth-child(5) { animation-delay: .2s }
+.card-enter:nth-child(6) { animation-delay: .25s }
+.modal-enter { animation: scaleIn .2s ease }
+
+.skeleton {
+  background: linear-gradient(90deg, var(--surface-rise) 25%, rgba(255,255,255,.04) 50%, var(--surface-rise) 75%);
+  background-size: 200% 100%; animation: shimmer 1.5s infinite; border-radius: var(--radius-sm);
+}
+.skeleton-text { height: 14px; margin-bottom: 8px }
+.skeleton-text.short { width: 60% }
+.skeleton-block { height: 80px }
+
+/* ── Cockpit Chat ── */
+.chat-bubble {
+  max-width: 82%; padding: .75rem 1rem; border-radius: var(--radius-lg);
+  font-size: .82rem; line-height: 1.55;
+}
+.chat-ai { background: var(--surface-rise); border: 1px solid var(--border); color: var(--text); border-bottom-left-radius: .25rem }
+.chat-user { background: var(--blue-dim); color: #fff; border-bottom-right-radius: .25rem; margin-left: auto }
+.chat-think { font-size: .72rem; color: var(--text-muted) }
+.chat-think summary { cursor: pointer; color: var(--blue); font-size: .7rem; user-select: none }
+
+/* ── Knowledge Graph ── */
+#kg-container { width: 100%; height: 100%; border-radius: var(--radius-lg); overflow: hidden; background: var(--surface); border: 1px solid var(--border); position: relative; }
+.kg-tooltip {
+  position: absolute; background: rgba(11,12,15,.95); color: var(--text);
+  padding: .5rem .75rem; border-radius: var(--radius-sm); font-size: .72rem;
+  border: 1px solid var(--border); pointer-events: none; z-index: 100; display: none;
+}
+
+/* ── Step-by-Step ── */
+.step-card {
+  display: flex; gap: .75rem; padding: .875rem; border-radius: var(--radius-sm);
+  border: 1px solid var(--border); background: var(--surface); transition: all var(--transition);
+}
+.step-card:hover { border-color: var(--border-glow) }
+.step-num {
+  width: 28px; height: 28px; border-radius: 50%; background: rgba(59,130,246,.12);
+  display: flex; align-items: center; justify-content: center; font-size: .72rem;
+  font-weight: 600; color: var(--blue); flex-shrink: 0;
+}
+.step-body { flex: 1; min-width: 0 }
+.step-action { font-size: .8rem; font-weight: 500; margin-bottom: .2rem }
+.step-result { font-size: .75rem; color: var(--text-dim); margin-bottom: .2rem }
+.step-axiom { font-size: .68rem; color: var(--violet); font-weight: 500 }
+
+/* ── Graphs ── */
+.graph-img { width: 100%; border-radius: var(--radius-sm); border: 1px solid var(--border) }
+
+/* ── Toast ── */
+.toast {
+  position: fixed; bottom: 2rem; right: 2rem; background: var(--surface-rise); color: var(--text);
+  padding: .75rem 1.25rem; border-radius: var(--radius-sm); font-size: .78rem;
+  border: 1px solid var(--border); box-shadow: 0 4px 24px rgba(0,0,0,.4);
+  z-index: 200; animation: slideUp .25s ease;
+}
+
+/* ── Responsive ── */
+@media (max-width: 1024px) {
+  .grid-4 { grid-template-columns: repeat(2, 1fr) }
+  .grid-main { grid-template-columns: 1fr }
+  #sidebar { width: 200px }
+}
+@media (max-width: 768px) {
+  #sidebar { position: fixed; left: 0; top: 0; bottom: 0; transform: translateX(-100%) }
+  #sidebar.open { transform: translateX(0) }
+  #main { margin-left: 0 }
+  #content { padding: 1rem }
+  .grid-4, .grid-2, .grid-3 { grid-template-columns: 1fr }
+  #header { padding: .75rem 1rem }
+  #mobile-menu { display: flex !important }
+}
+#mobile-menu { display: none; width: 32px; height: 32px; align-items: center; justify-content: center; cursor: pointer; border-radius: var(--radius-sm) }
+
+/* ── Scrollbar ── */
+::-webkit-scrollbar { width: 6px; height: 6px }
+::-webkit-scrollbar-track { background: transparent }
+::-webkit-scrollbar-thumb { background: #252b36; border-radius: 3px; transition: background .2s }
+::-webkit-scrollbar-thumb:hover { background: #374151 }
+
+[data-theme="light"] ::-webkit-scrollbar-thumb { background: #cbd5e1 }
+[data-theme="light"] ::-webkit-scrollbar-thumb:hover { background: #94a3b8 }
+
+.hidden { display: none !important }
+.text-center { text-align: center }
+.text-muted { color: var(--text-muted) }
+.text-dim { color: var(--text-dim) }
+.mt-2 { margin-top: .5rem }
+.mt-4 { margin-top: 1rem }
+.mb-2 { margin-bottom: .5rem }
+.mb-4 { margin-bottom: 1rem }
+.gap-2 { gap: .5rem }
+.gap-3 { gap: .75rem }
+.gap-4 { gap: 1rem }
+.flex { display: flex }
+.flex-col { flex-direction: column }
+.items-center { align-items: center }
+.justify-between { justify-content: space-between }
+.flex-1 { flex: 1 }
+.flex-wrap { flex-wrap: wrap }
+.space-y-2 > * + * { margin-top: .5rem }
+.space-y-3 > * + * { margin-top: .75rem }
+.space-y-4 > * + * { margin-top: 1rem }
+</style>
+</head>
+<body>
+<div id="app">
+
+<!-- Sidebar -->
+<aside id="sidebar">
+  <div class="sidebar-header">
+    <div class="sidebar-logo">A</div>
+    <div><div class="sidebar-title">Apex</div><div class="sidebar-sub">数学满分系统</div></div>
+  </div>
+  <nav id="nav">
+    <a class="nav-link active" data-page="dashboard" onclick="nav('dashboard')">
+      <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+      今日学习
+    </a>
+    <a class="nav-link" data-page="practice" onclick="nav('practice')">
+      <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M9.66 17h4.67M12 3v1m6.36 1.64l-.7.7M21 12h-1M4 12H3m3.34-5.66l-.7-.7m2.83 9.9a5 5 0 117.07 0l-.55.55A3.37 3.37 0 0014 18.47V19a2 2 0 11-4 0v-.53c0-.9-.36-1.75-.99-2.39l-.55-.55z"/></svg>
+      练习
+    </a>
+    <a class="nav-link" data-page="cockpit" onclick="nav('cockpit')">
+      <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M13 10V3L4 14h7v7l9-11h-7z"/></svg>
+      AI 训练舱
+    </a>
+    <a class="nav-link" data-page="mistakes" onclick="nav('mistakes')">
+      <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 9v2m0 4h.01m-6.94 4h13.86c1.54 0 2.5-1.67 1.73-3L13.73 4c-.77-1.33-2.7-1.33-3.46 0L3.34 16c-.77 1.33.19 3 1.73 3z"/></svg>
+      错题本
+    </a>
+    <a class="nav-link" data-page="review" onclick="nav('review')">
+      <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="9"/><path d="M12 8v4l3 3"/></svg>
+      复习
+    </a>
+    <a class="nav-link" data-page="graph" onclick="nav('graph')">
+      <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="5" cy="6" r="2"/><circle cx="19" cy="6" r="2"/><circle cx="12" cy="18" r="2"/><path d="M7 7.5l4 6m2-6l4 6"/></svg>
+      知识图谱
+    </a>
+    <a class="nav-link" data-page="report" onclick="nav('report')">
+      <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/></svg>
+      学习报告
+    </a>
+    <a class="nav-link" data-page="settings" onclick="nav('settings')">
+      <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="3"/><path d="M10.33 4.32a1.72 1.72 0 013.35 0 1.72 1.72 0 002.57 1.07c1.54-.94 3.31.83 2.37 2.37a1.72 1.72 0 001.07 2.57c1.75.43 1.75 2.92 0 3.35a1.72 1.72 0 00-1.07 2.57c.94 1.54-.83 3.31-2.37 2.37a1.72 1.72 0 00-2.57 1.07c-.43 1.75-2.92 1.75-3.35 0a1.72 1.72 0 00-2.57-1.07c-1.54.94-3.31-.83-2.37-2.37a1.72 1.72 0 00-1.07-2.57c-1.75-.43-1.75-2.92 0-3.35a1.72 1.72 0 001.07-2.57c-.94-1.54.83-3.31 2.37-2.37.996.608 2.296.07 2.57-1.07z"/></svg>
+      设置
+    </a>
+  </nav>
+  <div class="sidebar-footer">
+    <div class="xp-mini">
+      <div class="xp-mini-row"><span>今日 XP</span><span id="mini-xp">0 / 100</span></div>
+      <div class="xp-mini-bar"><div id="mini-xp-fill" class="xp-mini-fill" style="width:0%"></div></div>
+    </div>
+  </div>
+</aside>
+
+<!-- Main Content -->
+<div id="main">
+  <header id="header">
+    <div class="flex items-center gap-3">
+      <div id="mobile-menu" onclick="document.getElementById('sidebar').classList.toggle('open')">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 12h18M3 6h18M3 18h18"/></svg>
+      </div>
+      <h2 id="page-title" style="font-weight:600;letter-spacing:-.01em">今日学习</h2>
+    </div>
+    <div class="flex items-center gap-3">
+      <div class="search-box" style="position:relative">
+        <svg class="search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="position:absolute;left:.625rem;top:50%;transform:translateY(-50%);color:var(--text-muted);pointer-events:none"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg>
+        <input type="text" placeholder="搜索题目、知识点..." style="padding-left:2rem;width:200px;font-size:.78rem" onkeydown="if(event.key==='Enter')doSearch(this.value)">
+      </div>
+      <div class="badges">
+        <span id="badge-ollama" class="badge ollama">Ollama 就绪</span>
+        <span id="badge-deepseek" class="badge deepseek">DeepSeek 已配置</span>
+      </div>
+    </div>
+  </header>
+  <div id="content"></div>
+</div>
+</div>
+
+<!-- D3 -->
+<script src="https://d3js.org/d3.v7.min.js"></script>
+<script>
+// ═══════════════════════════════════════════════════════════════
+// State
+// ═══════════════════════════════════════════════════════════════
+const API = '/api';
+const $ = id => document.getElementById(id);
+const html = String.raw;
+
+// ═══════════════════════════════════════════════════════════════
+// 数学公式渲染：KaTeX 优先，MathJax 兜底
+// ═══════════════════════════════════════════════════════════════
+function _sanitizeFormula(formula) {
+  // 清理公式中的常见问题字符
+  return formula
+    .replace(/\u00a0/g, ' ')  // 不间断空格
+    .replace(/\u200b/g, '')   // 零宽空格
+    .replace(/\u3000/g, ' ')  // 全角空格
+    .trim();
+}
+
+function _renderWithKatex(formula, isDisplay) {
+  if (typeof katex === 'undefined') return null;
+  try {
+    const span = document.createElement('span');
+    katex.render(_sanitizeFormula(formula), span, {
+      displayMode: isDisplay,
+      throwOnError: false,
+      trust: true,
+      strict: false,
+      output: 'html',
+      macros: {
+        "\\f": "f(#1)",
+      }
+    });
+    // 添加渲染成功标记
+    span.setAttribute('data-math-engine', 'katex');
+    return span;
+  } catch (e) {
+    console.warn('KaTeX 渲染失败:', formula, e.message);
+    return null;
+  }
+}
+
+function _renderWithMathjax(formula, isDisplay) {
+  if (typeof MathJax === 'undefined') return null;
+  try {
+    const span = document.createElement('span');
+    span.textContent = isDisplay ? `$$${formula}$$` : `$${formula}$`;
+    span.setAttribute('data-math-pending', 'true');
+    return span;
+  } catch (e) {
+    console.warn('MathJax 渲染失败:', formula, e.message);
+    return null;
+  }
+}
+
+function _renderFormula(formula, isDisplay) {
+  const clean = _sanitizeFormula(formula);
+  if (!clean) return document.createTextNode('');
+  
+  // 优先 KaTeX
+  if (window._mathEngine === 'katex') {
+    const el = _renderWithKatex(clean, isDisplay);
+    if (el) return el;
+    // KaTeX 失败，尝试 MathJax
+    const mj = _renderWithMathjax(clean, isDisplay);
+    if (mj) return mj;
+  } else if (window._mathEngine === 'mathjax') {
+    const el = _renderWithMathjax(clean, isDisplay);
+    if (el) return el;
+  }
+  
+  // 都失败了，返回原始文本
+  const span = document.createElement('span');
+  span.textContent = isDisplay ? `$$${clean}$$` : `$${clean}$`;
+  span.style.cssText = 'color: var(--amber); font-family: monospace;';
+  return span;
+}
+
+function renderMath(el) {
+  // 等待数学引擎就绪
+  whenMathReady(() => {
+    const container = el || document.getElementById('content');
+    if (!container) return;
+    
+    // 移除之前渲染的数学元素，并用原始公式字符重新放回，防止重渲染时将已渲染公式的纯文本错误抓取
+    container.querySelectorAll('[data-math-rendered]').forEach(e => {
+      const originalText = e.getAttribute('data-original-text');
+      if (originalText) {
+        const text = document.createTextNode(originalText);
+        e.parentNode.replaceChild(text, e);
+      } else {
+        const text = document.createTextNode(e.textContent || '');
+        e.parentNode.replaceChild(text, e);
+      }
+    });
+    
+    // 遍历所有文本节点
+    const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
+    const replacements = [];
+    while (walker.nextNode()) {
+      const node = walker.currentNode;
+      const parent = node.parentElement;
+      if (!parent || parent.closest('textarea,input,script,style,noscript,code,pre,[data-math-rendered]')) continue;
+      const text = node.textContent;
+      if (!text || !text.includes('$')) continue;
+      // 检查是否有有效的 LaTeX 公式（避免误匹配美元符号）
+      if (/\$[^$]+\$/.test(text) || /\$$[^$]+\$\$/.test(text)) {
+        replacements.push({ node, text });
+      }
+    }
+    
+    replacements.forEach(({ node, text }) => {
+      const frag = document.createDocumentFragment();
+      let remaining = text;
+      // 匹配 $$...$$ 和 $...$
+      const combinedRe = /\$\$([^$]+?)\$\$|\$([^$]+?)\$/g;
+      let lastIdx = 0;
+      let match;
+      while ((match = combinedRe.exec(remaining)) !== null) {
+        // 公式前的文本
+        if (match.index > lastIdx) {
+          frag.appendChild(document.createTextNode(remaining.slice(lastIdx, match.index)));
+        }
+        const isDisplay = match[0].startsWith('$$');
+        const formula = isDisplay ? match[1] : match[2];
+        if (formula && formula.trim()) {
+          const rendered = _renderFormula(formula, isDisplay);
+          rendered.setAttribute('data-math-rendered', 'true');
+          rendered.setAttribute('data-original-text', isDisplay ? `$$${formula}$$` : `$${formula}$`);
+          if (isDisplay) {
+            rendered.style.display = 'block';
+            rendered.style.margin = '.75rem 0';
+            rendered.style.textAlign = 'center';
+          } else {
+            rendered.style.display = 'inline';
+            rendered.style.verticalAlign = 'baseline';
+          }
+          frag.appendChild(rendered);
+        } else {
+          frag.appendChild(document.createTextNode(match[0]));
+        }
+        lastIdx = combinedRe.lastIndex;
+      }
+      // 公式后的剩余文本
+      if (lastIdx < remaining.length) {
+        frag.appendChild(document.createTextNode(remaining.slice(lastIdx)));
+      }
+      if (node.parentNode) {
+        node.parentNode.replaceChild(frag, node);
+      }
+    });
+
+    // 批量触发 MathJax 渲染（解决 typesetPromise 异步竞态）
+    if (window._mathEngine === 'mathjax' && typeof MathJax !== 'undefined') {
+      const pending = container.querySelectorAll('[data-math-pending]');
+      if (pending.length > 0) {
+        MathJax.typesetPromise([...pending]).then(() => {
+          pending.forEach(el => el.removeAttribute('data-math-pending'));
+        }).catch(e => console.warn('MathJax typeset failed:', e));
+      }
+    }
+  });
+}
+
+let S = {
+  page: 'dashboard',
+  dashboard: null,
+  question: null,
+  practiceMode: 'random',
+  settings: null,
+  cockpitTopic: '函数与导数',
+  cockpitDiff: 3,
+  cockpitHistory: [],
+};
+
+// ═══════════════════════════════════════════════════════════════
+// 主题切换
+// ═══════════════════════════════════════════════════════════════
+function applyTheme(theme) {
+  const root = document.documentElement;
+  if (theme === 'light') {
+    root.setAttribute('data-theme', 'light');
+  } else {
+    root.removeAttribute('data-theme');
+  }
+  // 保存到 localStorage 以便刷新后保持
+  try {
+    localStorage.setItem('apex-theme', theme);
+  } catch (e) {}
+}
+
+// 初始化时从 localStorage 读取主题
+(function initTheme() {
+  try {
+    const saved = localStorage.getItem('apex-theme');
+    if (saved) applyTheme(saved);
+  } catch (e) {}
+})();
+
+// ═══════════════════════════════════════════════════════════════
+// HTTP
+// ═══════════════════════════════════════════════════════════════
+async function api(path, opts = {}) {
+  const res = await fetch(API + path, {
+    headers: { 'Content-Type': 'application/json', ...opts.headers },
+    ...opts,
+  });
+  if (!res.ok) throw new Error(await res.text());
+  return res.json();
+}
+
+function esc(s) {
+  return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+// ═══════════════════════════════════════════════════════════════
+// Navigation
+// ═══════════════════════════════════════════════════════════════
+const PAGES = {
+  dashboard: '今日学习', practice: '练习', cockpit: 'AI 训练舱',
+  mistakes: '错题本', review: '复习', graph: '知识图谱',
+  report: '学习报告', settings: '设置',
+};
+
+function nav(page) {
+  S.page = page;
+  document.querySelectorAll('.nav-link').forEach(el => el.classList.toggle('active', el.dataset.page === page));
+  
+  // 页面标题动画切换
+  const titleEl = $('page-title');
+  titleEl.style.opacity = '0';
+  titleEl.style.transform = 'translateY(-4px)';
+  setTimeout(() => {
+    titleEl.textContent = PAGES[page] || page;
+    titleEl.style.opacity = '1';
+    titleEl.style.transform = 'translateY(0)';
+  }, 150);
+  
+  // 内容区域淡出
+  const content = $('content');
+  content.style.opacity = '0';
+  content.style.transform = 'translateY(8px)';
+  
+  setTimeout(() => {
+    content.innerHTML = '';
+    content.style.opacity = '1';
+    content.style.transform = 'translateY(0)';
+    content.classList.add('page-enter');
+    setTimeout(() => content.classList.remove('page-enter'), 350);
+
+    if (window[`render_${page}`]) window[`render_${page}`]();
+    if (window[`load_${page}`]) window[`load_${page}`]();
+    
+    // 滚动到顶部
+    content.scrollTop = 0;
+  }, 150);
+}
+
+// ═══════════════════════════════════════════════════════════════
+// Dashboard - 今日学习首页
+// ═══════════════════════════════════════════════════════════════
+function render_dashboard() {
+  $('content').innerHTML = html`
+    <!-- 今日学习主卡片 -->
+    <div class="section">
+      <div class="card card-enter" style="background:linear-gradient(135deg, rgba(59,130,246,.12) 0%, rgba(139,92,246,.08) 100%);border:1px solid rgba(59,130,246,.2);padding:2rem">
+        <div class="flex items-start justify-between flex-wrap gap-4">
+          <div>
+            <div style="font-size:.85rem;color:var(--text-dim);margin-bottom:.5rem">👋 今天也要加油哦</div>
+            <h2 style="font-size:1.5rem;font-weight:700;margin-bottom:.75rem;letter-spacing:-.02em">今日学习计划</h2>
+            <div style="font-size:.9rem;color:var(--text-dim);line-height:1.6">
+              <span id="d-today-goal">完成今日 XP 目标，保持连续学习</span>
+            </div>
+          </div>
+          <div class="flex gap-3 flex-wrap">
+            <button class="btn btn-primary btn-lg" onclick="nav('practice')" style="padding:.875rem 1.75rem;font-size:.95rem">
+              🚀 开始练习
+            </button>
+            <button class="btn btn-ghost btn-lg" onclick="nav('review')" style="padding:.875rem 1.5rem;font-size:.95rem">
+              📅 复习错题
+            </button>
+          </div>
+        </div>
+        <div class="mt-6 grid grid-4" style="gap:1.5rem">
+          <div>
+            <div style="font-size:.75rem;color:var(--text-muted);margin-bottom:.375rem">今日 XP</div>
+            <div style="font-size:1.75rem;font-weight:700"><span id="d-xp">0</span><span style="font-size:.85rem;font-weight:400;color:var(--text-muted)"> / <span id="d-xp-goal">100</span></span></div>
+            <div class="progress-bar mt-2" style="height:8px"><div id="d-xp-bar" class="progress-fill blue" style="width:0%"></div></div>
+          </div>
+          <div>
+            <div style="font-size:.75rem;color:var(--text-muted);margin-bottom:.375rem">连续打卡</div>
+            <div style="font-size:1.75rem;font-weight:700;color:var(--emerald)"><span id="d-streak">0</span><span style="font-size:.85rem;font-weight:400;color:var(--text-muted)"> 天</span></div>
+            <div style="font-size:.75rem;color:var(--text-dim);margin-top:.375rem">🔥 继续保持</div>
+          </div>
+          <div>
+            <div style="font-size:.75rem;color:var(--text-muted);margin-bottom:.375rem">待复习</div>
+            <div style="font-size:1.75rem;font-weight:700;color:var(--amber)"><span id="d-due">0</span><span style="font-size:.85rem;font-weight:400;color:var(--text-muted)"> 道</span></div>
+            <div style="font-size:.75rem;color:var(--text-dim);margin-top:.375rem">及时复习效果更好</div>
+          </div>
+          <div>
+            <div style="font-size:.75rem;color:var(--text-muted);margin-bottom:.375rem">错题数</div>
+            <div style="font-size:1.75rem;font-weight:700;color:var(--rose)"><span id="d-mistakes">0</span><span style="font-size:.85rem;font-weight:400;color:var(--text-muted)"> 道</span></div>
+            <div style="font-size:.75rem;color:var(--text-dim);margin-top:.375rem">错题是进步的阶梯</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 快速入口 + 学习计时器 -->
+    <div class="section">
+      <div class="grid grid-main">
+        <div>
+          <div class="section-title" style="font-size:.9rem;font-weight:600;margin-bottom:1rem">⚡ 快速开始</div>
+          <div class="grid grid-2">
+            <div class="card card-enter quick-action" onclick="nav('practice')" style="cursor:pointer;text-align:center;padding:1.25rem">
+              <div style="font-size:1.75rem;margin-bottom:.5rem">🎲</div>
+              <div style="font-weight:600;margin-bottom:.2rem;font-size:.9rem">随机练习</div>
+              <div style="font-size:.75rem;color:var(--text-muted)">从题库随机抽题</div>
+            </div>
+            <div class="card card-enter quick-action" onclick="nav('practice');setTimeout(()=>practiceMode('weak'),100)" style="cursor:pointer;text-align:center;padding:1.25rem">
+              <div style="font-size:1.75rem;margin-bottom:.5rem">📉</div>
+              <div style="font-weight:600;margin-bottom:.2rem;font-size:.9rem">薄弱强化</div>
+              <div style="font-size:.75rem;color:var(--text-muted)">专攻薄弱知识点</div>
+            </div>
+            <div class="card card-enter quick-action" onclick="nav('cockpit')" style="cursor:pointer;text-align:center;padding:1.25rem">
+              <div style="font-size:1.75rem;margin-bottom:.5rem">🤖</div>
+              <div style="font-weight:600;margin-bottom:.2rem;font-size:.9rem">AI 训练</div>
+              <div style="font-size:.75rem;color:var(--text-muted)">AI 导师一对一</div>
+            </div>
+            <div class="card card-enter quick-action" onclick="nav('mistakes')" style="cursor:pointer;text-align:center;padding:1.25rem">
+              <div style="font-size:1.75rem;margin-bottom:.5rem">📝</div>
+              <div style="font-weight:600;margin-bottom:.2rem;font-size:.9rem">错题重做</div>
+              <div style="font-size:.75rem;color:var(--text-muted)">巩固错题知识点</div>
+            </div>
+          </div>
+        </div>
+        <div>
+          <div class="section-title" style="font-size:.9rem;font-weight:600;margin-bottom:1rem">⏱️ 学习计时器</div>
+          <div class="card card-enter" style="padding:1.5rem;text-align:center">
+            <div id="timer-display" class="timer-display breathe" style="font-size:2.5rem;font-weight:200;letter-spacing:-.02em;font-variant-numeric:tabular-nums">25:00</div>
+            <div id="timer-label" class="timer-label">番茄钟 · 专注学习</div>
+            <div class="flex gap-2 justify-center mt-4">
+              <button id="timer-start" class="btn btn-primary btn-sm" onclick="toggleTimer()">▶️ 开始</button>
+              <button class="btn btn-ghost btn-sm" onclick="resetTimer()">🔄 重置</button>
+              <button class="btn btn-ghost btn-sm" onclick="toggleFocusMode()">🎯 专注</button>
+            </div>
+            <div class="flex gap-1 justify-center mt-3" style="font-size:.7rem">
+              <button class="btn btn-ghost" style="padding:.25rem .5rem;font-size:.7rem" onclick="setTimer(25)">25分</button>
+              <button class="btn btn-ghost" style="padding:.25rem .5rem;font-size:.7rem" onclick="setTimer(45)">45分</button>
+              <button class="btn btn-ghost" style="padding:.25rem .5rem;font-size:.7rem" onclick="setTimer(5)">休息</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 学习详情 -->
+    <div class="section"><div class="grid grid-main">
+      <div class="card card-enter">
+        <div class="section-title">📊 模块掌握度</div>
+        <div id="d-modules" class="space-y-3"><div class="skeleton skeleton-text"></div><div class="skeleton skeleton-text short"></div></div>
+      </div>
+      <div class="space-y-3">
+        <div class="card card-enter text-center">
+          <div class="section-title">💡 可挽回分数</div>
+          <div class="ring-wrap">
+            <svg class="ring-svg" viewBox="0 0 100 100"><circle class="ring-bg" cx="50" cy="50" r="42"/><circle id="recover-ring" class="ring-fg" cx="50" cy="50" r="42" stroke-dasharray="264" stroke-dashoffset="264"/></svg>
+            <div class="ring-center"><span id="recover-score" style="font-size:1.5rem;font-weight:700">—</span><span style="font-size:.65rem;color:var(--text-muted)">分</span></div>
+          </div>
+          <div class="mt-2 text-dim" style="font-size:.75rem">薄弱：<span id="d-weakest" style="color:var(--blue)">—</span></div>
+        </div>
+        <div class="card card-enter">
+          <div class="section-title">🔥 高频错题 TOP5</div>
+          <div id="d-top-err" class="space-y-2"><span class="text-dim" style="font-size:.75rem">暂无数据</span></div>
+        </div>
+      </div>
+    </div></div>`;
+}
+
+async function load_dashboard() {
+  const d = await api('/dashboard/');
+  S.dashboard = d;
+  
+  // 更新主卡片数据
+  $('d-xp').textContent = d.today_xp;
+  $('d-xp-goal').textContent = d.xp_goal;
+  $('d-xp-bar').style.width = Math.min(100, d.xp_goal ? d.today_xp / d.xp_goal * 100 : 0) + '%';
+  $('d-streak').textContent = d.streak;
+  $('d-mistakes').textContent = d.mistakes_count;
+  $('d-due').textContent = d.due_count;
+  
+  // 更新侧边栏迷你XP
+  $('mini-xp').textContent = `${d.today_xp} / ${d.xp_goal}`;
+  $('mini-xp-fill').style.width = Math.min(100, d.xp_goal ? d.today_xp / d.xp_goal * 100 : 0) + '%';
+
+  // 可挽回分数
+  const pct = Math.min(100, Math.max(0, d.recoverable_score));
+  $('recover-ring').style.strokeDashoffset = 264 - (264 * pct / 100);
+  $('recover-score').textContent = d.recoverable_score;
+  $('d-weakest').textContent = d.weakest || '—';
+
+  // 模块掌握度
+  const catColors = {
+    '集合与常用逻辑用语': '#ef4444', '不等式': '#f97316', '函数与导数': '#3b82f6',
+    '三角函数': '#10b981', '数列': '#8b5cf6', '平面向量': '#06b6d4',
+    '复数': '#ec4899', '立体几何': '#f59e0b', '平面解析几何': '#14b8a6',
+    '概率统计': '#6366f1',
+  };
+  $('d-modules').innerHTML = d.modules.map(m => {
+    const p = m.accuracy != null ? Math.round(m.accuracy * 100) : 0;
+    const cls = p < 50 ? 'rose' : p < 80 ? 'amber' : 'green';
+    const color = catColors[m.category] || '#64748b';
+    return html`<div class="flex items-center gap-3">
+      <div style="width:4px;height:24px;border-radius:2px;background:${color};flex-shrink:0"></div>
+      <div class="flex-1">
+        <div class="flex justify-between" style="font-size:.78rem;margin-bottom:3px">
+          <span>${esc(m.category)}</span>
+          <span style="color:var(--text-muted)">${m.attempts}题 · ${p}%</span>
+        </div>
+        <div class="progress-bar"><div class="progress-fill ${cls}" style="width:${p}%"></div></div>
+      </div>
+      <span style="font-size:.68rem;color:var(--text-muted);width:48px;text-align:right">w${m.weight}</span>
+    </div>`;
+  }).join('');
+
+  // 高频错题
+  $('d-top-err').innerHTML = (d.top_mistakes || []).length
+    ? d.top_mistakes.map((m, i) => html`
+      <div class="card" style="padding:.6rem .8rem;font-size:.75rem;border-radius:var(--radius-sm);background:var(--surface-rise);display:flex;align-items:flex-start;gap:.5rem;cursor:pointer" onclick="nav('mistakes')">
+        <span style="font-size:.65rem;font-weight:700;color:var(--text-muted);width:18px;text-align:center;flex-shrink:0">${i+1}</span>
+        <span style="flex:1">${esc(m.content).substring(0,60)}…</span>
+      </div>`).join('')
+    : '<span class="text-dim" style="font-size:.75rem">暂无数据</span>';
+  setTimeout(() => renderMath($('d-top-err')), 100);
+}
+
+// ═══════════════════════════════════════════════════════════════
+// 学习计时器（番茄钟）
+// ═══════════════════════════════════════════════════════════════
+let _timerState = {
+  totalSeconds: 25 * 60,
+  remaining: 25 * 60,
+  running: false,
+  interval: null,
+  focusMode: false,
+};
+
+function _updateTimerDisplay() {
+  const mins = Math.floor(_timerState.remaining / 60);
+  const secs = _timerState.remaining % 60;
+  const display = `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
+  const el = $('timer-display');
+  if (el) el.textContent = display;
+  
+  // 更新呼吸动画状态
+  if (el) {
+    el.classList.toggle('breathe', _timerState.running);
+  }
+}
+
+function toggleTimer() {
+  const btn = $('timer-start');
+  if (_timerState.running) {
+    // 暂停
+    clearInterval(_timerState.interval);
+    _timerState.running = false;
+    if (btn) btn.innerHTML = '▶️ 开始';
+  } else {
+    // 开始
+    _timerState.running = true;
+    if (btn) btn.innerHTML = '⏸️ 暂停';
+    _timerState.interval = setInterval(() => {
+      _timerState.remaining--;
+      _updateTimerDisplay();
+      if (_timerState.remaining <= 0) {
+        clearInterval(_timerState.interval);
+        _timerState.running = false;
+        if (btn) btn.innerHTML = '▶️ 开始';
+        // 播放提示音（可选）
+        showToast('⏰ 时间到！休息一下吧', 'success');
+        // 振动反馈
+        if (navigator.vibrate) navigator.vibrate([200, 100, 200]);
+      }
+    }, 1000);
+  }
+  _updateTimerDisplay();
+}
+
+function resetTimer() {
+  clearInterval(_timerState.interval);
+  _timerState.running = false;
+  _timerState.remaining = _timerState.totalSeconds;
+  const btn = $('timer-start');
+  if (btn) btn.innerHTML = '▶️ 开始';
+  _updateTimerDisplay();
+}
+
+function setTimer(minutes) {
+  clearInterval(_timerState.interval);
+  _timerState.running = false;
+  _timerState.totalSeconds = minutes * 60;
+  _timerState.remaining = minutes * 60;
+  const btn = $('timer-start');
+  if (btn) btn.innerHTML = '▶️ 开始';
+  const label = $('timer-label');
+  if (label) {
+    label.textContent = minutes <= 5 ? '休息时间' : '番茄钟 · 专注学习';
+  }
+  _updateTimerDisplay();
+}
+
+function toggleFocusMode() {
+  _timerState.focusMode = !_timerState.focusMode;
+  document.body.classList.toggle('focus-mode', _timerState.focusMode);
+  showToast(_timerState.focusMode ? '🎯 已进入专注模式' : '已退出专注模式', 'info');
+}
+
+// ═══════════════════════════════════════════════════════════════
+// 搜索功能
+// ═══════════════════════════════════════════════════════════════
+function doSearch(query) {
+  if (!query || !query.trim()) {
+    showToast('请输入搜索内容', 'info');
+    return;
+  }
+  // 跳转到练习页面并搜索
+  nav('practice');
+  showToast(`搜索：${query}（功能开发中）`, 'info');
+  // TODO: 实现真正的搜索功能，调用后端API
+}
+
+// ═══════════════════════════════════════════════════════════════
+// Practice
+// ═══════════════════════════════════════════════════════════════
+function render_practice() {
+  $('content').innerHTML = html`
+    <div style="max-width:780px;margin:0 auto">
+      <!-- Mode selector -->
+      <div class="card page-enter" style="padding:.75rem 1rem;margin-bottom:1rem">
+        <div class="flex items-center justify-between flex-wrap gap-2">
+          <div class="flex gap-2">
+            <button class="btn btn-ghost btn-sm active" data-mode="random" onclick="practiceMode('random')">🎲 随机</button>
+            <button class="btn btn-ghost btn-sm" data-mode="weak" onclick="practiceMode('weak')">📉 薄弱强化</button>
+            <button class="btn btn-ghost btn-sm" data-mode="due" onclick="practiceMode('due')">📅 待复习</button>
+            <button class="btn btn-ghost btn-sm" data-mode="new" onclick="practiceMode('new')">🆕 新题</button>
+          </div>
+          <span id="p-remaining" style="font-size:.72rem;color:var(--text-muted)"></span>
+        </div>
+      </div>
+      <!-- Question card -->
+      <div class="card page-enter" id="p-card-wrap" style="padding:0;overflow:hidden">
+        <div id="p-card" style="padding:1.5rem;min-height:180px"><div class="skeleton skeleton-block"></div></div>
+      </div>
+      <!-- Answer area -->
+      <div id="p-answer-area" class="mt-4 space-y-3">
+        <div style="position:relative">
+          <textarea id="p-answer" rows="4" placeholder="在此输入你的解答过程或答案…&#10;支持 LaTeX 公式：$x^2+1$"></textarea>
+        </div>
+        <div class="flex gap-2 flex-wrap">
+          <button class="btn btn-primary" onclick="submitAnswer()">✓ 提交答案</button>
+          <button class="btn btn-ghost" onclick="loadHint()">💡 提示</button>
+          <button class="btn btn-ghost btn-sm" onclick="loadVariant()">🔄 变式题</button>
+          <button class="btn btn-ghost btn-sm" id="btn-steps" onclick="loadStepByStep()">📐 分步解析</button>
+          <button class="btn btn-ghost btn-sm" onclick="nextQuestion()" style="margin-left:auto">下一题 →</button>
+        </div>
+      </div>
+      <!-- Feedback -->
+      <div id="p-feedback" class="hidden mt-4"></div>
+      <!-- Hints / Variants -->
+      <div id="p-hints" class="hidden mt-4"></div>
+      <!-- Steps -->
+      <div id="p-steps" class="hidden mt-4"></div>
+    </div>`;
+  setTimeout(() => renderMath(), 50);
+}
+
+async function load_practice() {
+  const data = await api(`/practice/question?mode=${S.practiceMode}`);
+  S.question = data.question;
+  if (!data.question) {
+    $('p-card').innerHTML = '<p class="text-dim text-center" style="padding:3rem;font-size:.85rem">该模式下没有可用题目，试试其他模式吧 😊</p>';
+    return;
+  }
+  const q = data.question;
+  // 根据分类颜色设置标签
+  const catColors = {
+    '集合与常用逻辑用语': '#ef4444', '不等式': '#f97316', '函数与导数': '#3b82f6',
+    '三角函数': '#10b981', '数列': '#8b5cf6', '平面向量': '#06b6d4',
+    '复数': '#ec4899', '立体几何': '#f59e0b', '平面解析几何': '#14b8a6',
+    '概率统计': '#6366f1',
+  };
+  const catColor = catColors[q.category] || '#64748b';
+
+  $('p-card').innerHTML = html`
+    <div class="flex items-center gap-2 mb-3">
+      <span style="font-size:.65rem;padding:.2rem .6rem;border-radius:4px;background:${catColor}18;color:${catColor};border:1px solid ${catColor}30;font-weight:500">${esc(q.category)}</span>
+      ${q.sub_category ? html`<span style="font-size:.65rem;padding:.2rem .6rem;border-radius:4px;background:rgba(255,255,255,.04);color:var(--text-dim);border:1px solid var(--border)">${esc(q.sub_category)}</span>` : ''}
+      <span style="color:var(--amber);font-size:.78rem;margin-left:auto">${q.difficulty_stars}</span>
+    </div>
+    ${q.geometry_graph ? html`<div style="margin-bottom:1rem;text-align:center"><img src="data:image/png;base64,${q.geometry_graph}" style="max-width:100%;max-height:280px;border-radius:8px;border:1px solid var(--border);object-fit:contain;background:var(--surface-rise)" alt="题目配图"></div>` : ''}
+    <div style="font-size:1rem;line-height:1.85;color:var(--text)">${q.content}</div>`;
+  $('p-remaining').textContent = `剩余 ${data.remaining || 0} 题`;
+  $('p-feedback').classList.add('hidden');
+  $('p-hints').classList.add('hidden');
+  $('p-steps').classList.add('hidden');
+  $('p-answer').value = '';
+  $('btn-steps').style.display = 'inline-flex';
+  setTimeout(() => renderMath($('p-card')), 80);
+}
+
+function practiceMode(mode) {
+  S.practiceMode = mode;
+  document.querySelectorAll('[data-mode]').forEach(b => b.classList.toggle('active', b.dataset.mode === mode));
+  load_practice();
+}
+async function nextQuestion() { load_practice(); }
+
+async function submitAnswer() {
+  if (!S.question) return;
+  const answer = $('p-answer').value.trim();
+  if (!answer) {
+    showToast('请先输入你的答案');
+    return;
+  }
+  const fb = await api('/practice/answer', {
+    method: 'POST',
+    body: JSON.stringify({ qid: S.question.id, answer }),
+  });
+  const el = $('p-feedback');
+  el.classList.remove('hidden');
+  const isCorrect = fb.correct === true;
+  const isError = fb.correct === false;
+  const borderColor = isCorrect ? 'rgba(16,185,129,.3)' : isError ? 'rgba(239,68,68,.3)' : 'rgba(245,158,11,.3)';
+  const bgColor = isCorrect ? 'rgba(16,185,129,.04)' : isError ? 'rgba(239,68,68,.04)' : 'rgba(245,158,11,.04)';
+  el.style.cssText = `padding:1.25rem;border-radius:var(--radius-lg);border:1px solid ${borderColor};background:${bgColor};animation:fadeIn .3s ease`;
+
+  // 正确答案的庆祝效果
+  if (isCorrect && fb.xp) {
+    showToast(`🎉 太棒了！+${fb.xp} XP`, 'success');
+  }
+
+  el.innerHTML = html`
+    <div class="flex items-center gap-2 mb-3">
+      <span style="font-size:1.1rem;font-weight:700;color:${isCorrect ? 'var(--emerald)' : isError ? 'var(--rose)' : 'var(--amber)'}">${isCorrect ? '✨ 回答正确' : isError ? '💡 回答有误' : '⚠️ 无法判定'}</span>
+      ${fb.error_type ? html`<span style="font-size:.65rem;padding:.15rem .5rem;border-radius:4px;background:rgba(255,255,255,.06);color:var(--text-dim)">${esc(fb.error_type)}</span>` : ''}
+    </div>
+    <p style="font-size:.85rem;color:var(--text-dim);margin-bottom:.5rem;line-height:1.6">${esc(fb.verdict)}</p>
+    ${fb.detail ? html`<p style="font-size:.8rem;color:var(--text-muted);margin-bottom:.5rem;line-height:1.5">${esc(fb.detail)}</p>` : ''}
+    ${fb.suggestions?.length ? html`<div style="margin-bottom:.5rem"><p style="font-size:.7rem;color:var(--text-muted);margin-bottom:.25rem">建议：</p><ul style="font-size:.78rem;color:var(--text-dim);list-style:disc;padding-left:1.25rem;line-height:1.6">${fb.suggestions.map(s => html`<li>${esc(s)}</li>`).join('')}</ul></div>` : ''}
+    <div style="margin-top:.75rem;padding-top:.75rem;border-top:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:.5rem">
+      <div>
+        <p style="font-size:.75rem;color:var(--text-muted)">参考答案</p>
+        <p style="font-size:.85rem;color:var(--text);margin-top:.15rem">${esc(fb.standard_answer)}</p>
+      </div>
+      ${fb.xp ? html`<div style="text-align:right"><span style="font-size:.7rem;color:var(--text-muted)">获得经验</span><p style="font-size:1.25rem;font-weight:700;color:var(--blue);animation:countUp .5s ease">+${fb.xp} XP</p></div>` : ''}
+    </div>
+    ${fb.graph_image ? html`<div style="margin-top:1rem;text-align:center"><p style="font-size:.7rem;color:var(--text-muted);margin-bottom:.5rem">函数图像</p><img src="data:image/png;base64,${fb.graph_image}" style="max-width:100%;max-height:250px;border-radius:8px;border:1px solid var(--border);object-fit:contain;background:var(--surface-rise)" alt="图形解析"></div>` : ''}`;
+  setTimeout(() => renderMath(el), 100);
+  load_dashboard();
+}
+
+function showToast(msg, type = 'info') {
+  let toast = document.querySelector('.toast');
+  if (!toast) {
+    toast = document.createElement('div');
+    toast.className = 'toast';
+    document.body.appendChild(toast);
+  }
+  
+  // 根据类型设置颜色
+  const colors = {
+    info: '',
+    success: 'border-color: rgba(16,185,129,.3); background: rgba(16,185,129,.08); color: var(--emerald);',
+    error: 'border-color: rgba(239,68,68,.3); background: rgba(239,68,68,.08); color: var(--rose);',
+    warning: 'border-color: rgba(245,158,11,.3); background: rgba(245,158,11,.08); color: var(--amber);',
+  };
+  toast.style.cssText = colors[type] || '';
+  
+  toast.textContent = msg;
+  toast.style.display = 'block';
+  toast.style.opacity = '1';
+  toast.style.animation = 'slideUp .25s ease';
+  
+  // 清除之前的定时器
+  if (toast._timer) clearTimeout(toast._timer);
+  
+  toast._timer = setTimeout(() => {
+    toast.style.transition = 'opacity .2s ease, transform .2s ease';
+    toast.style.opacity = '0';
+    toast.style.transform = 'translateY(10px)';
+    setTimeout(() => {
+      toast.style.display = 'none';
+      toast.style.transform = '';
+    }, 200);
+  }, 2500);
+}
+
+async function loadHint() {
+  if (!S.question) return;
+  const hints = await api(`/practice/hint/${S.question.id}`);
+  const el = $('p-hints'); el.classList.remove('hidden');
+  el.innerHTML = html`<div class="card" style="padding:0;overflow:hidden">
+    <div style="padding:.75rem 1rem;border-bottom:1px solid var(--border);font-size:.8rem;font-weight:600;color:var(--text-dim)">💡 解题提示</div>
+    <div style="padding:.75rem">${hints.map((h, i) => html`
+      <div class="card" style="padding:.75rem;margin-bottom:.5rem;border-radius:var(--radius-sm);background:var(--surface-rise)">
+        <div class="flex items-center gap-2 mb-1">
+          <span style="font-size:.6rem;padding:.15rem .45rem;border-radius:3px;background:rgba(59,130,246,.12);color:var(--blue);font-weight:600">${h.kind || '提示 ' + (i+1)}</span>
+        </div>
+        <p style="font-size:.8rem;color:var(--text-dim);line-height:1.6">${esc(h.text || h)}</p>
+      </div>`).join('')}</div>
+  </div>`;
+  setTimeout(() => renderMath(el), 100);
+}
+
+async function loadVariant() {
+  if (!S.question) return;
+  const vars = await api(`/practice/variant/${S.question.id}`);
+  const el = $('p-hints'); el.classList.remove('hidden');
+  el.innerHTML = html`<div class="card" style="padding:0;overflow:hidden">
+    <div style="padding:.75rem 1rem;border-bottom:1px solid var(--border);font-size:.8rem;font-weight:600;color:var(--text-dim)">🔄 变式题</div>
+    <div style="padding:.75rem">${vars.length ? vars.map((v, i) => html`
+      <div class="card" style="padding:.75rem;margin-bottom:.5rem;border-radius:var(--radius-sm);background:var(--surface-rise)">
+        <p style="font-size:.65rem;color:var(--text-muted);margin-bottom:.25rem">变式 ${i + 1}${v.type ? ' · ' + esc(v.type) : ''}</p>
+        <p style="font-size:.8rem;color:var(--text-dim);line-height:1.6">${esc(v.content || v)}</p>
+      </div>`).join('') : '<p class="text-dim" style="font-size:.78rem;padding:.5rem 0">暂无变式题</p>'}</div>
+  </div>`;
+  setTimeout(() => renderMath(el), 100);
+}
+
+async function loadStepByStep() {
+  if (!S.question) return;
+  try {
+    const data = await api(`/step-by-step/${S.question.id}`);
+    const el = $('p-steps'); el.classList.remove('hidden');
+    el.innerHTML = html`<div class="card" style="padding:0;overflow:hidden">
+      <div style="padding:.75rem 1rem;border-bottom:1px solid var(--border);font-size:.8rem;font-weight:600;color:var(--text-dim)">📐 分步解析</div>
+      <div style="padding:.75rem">${data.steps.map(s => html`
+        <div class="step-card" style="margin-bottom:.5rem">
+          <div class="step-num">${s.step}</div>
+          <div class="step-body">
+            <div class="step-action">${esc(s.action)}</div>
+            <div class="step-result">${esc(s.result)}</div>
+            <div class="step-axiom">📖 ${esc(s.axiom)}</div>
+          </div>
+        </div>`).join('')}</div>
+    </div>`;
+    setTimeout(() => renderMath(el), 100);
+  } catch (e) {
+    $('p-steps').classList.remove('hidden');
+    $('p-steps').innerHTML = html`<div class="card" style="padding:.75rem;color:var(--text-muted);font-size:.78rem">分步解析暂不可用，请稍后重试</div>`;
+  }
+}
+
+// ═══════════════════════════════════════════════════════════════
+// Cockpit
+// ═══════════════════════════════════════════════════════════════
+function render_cockpit() {
+  $('content').innerHTML = html`
+    <div class="card page-enter" style="height:calc(100vh - 8rem);display:flex;flex-direction:column;padding:0;overflow:hidden">
+      <div style="padding:.75rem 1rem;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:.75rem;flex-wrap:wrap">
+        <select id="c-topic" style="width:auto;min-width:140px">
+          <option>函数与导数</option><option>三角函数</option><option>数列与不等式</option><option>立体几何</option><option>平面解析几何</option><option>概率统计</option><option>推理与证明</option><option>基本初等函数</option><option>向量</option>
+        </select>
+        <select id="c-diff" style="width:auto">
+          <option value="1">★ 简单</option><option value="2">★★ 较易</option><option value="3" selected>★★★ 中等</option><option value="4">★★★★ 较难</option><option value="5">★★★★★ 困难</option>
+        </select>
+        <button class="btn btn-primary btn-sm" onclick="startCockpit()">开始训练</button>
+      </div>
+      <div id="c-chat" style="flex:1;overflow-y:auto;padding:1rem;display:flex;flex-direction:column;gap:.75rem">
+        <div class="text-dim text-center" style="padding:3rem;font-size:.82rem">
+          <div style="font-size:2rem;margin-bottom:.5rem">🤖</div>
+          选择一个知识点和难度，点击「开始训练」让 AI 为你出题
+        </div>
+      </div>
+      <div style="padding:.75rem 1rem;border-top:1px solid var(--border);display:flex;gap:.5rem">
+        <textarea id="c-input" rows="2" placeholder="输入你的回答或问题…" style="resize:none"></textarea>
+        <button class="btn btn-primary" onclick="sendCockpit()" style="flex-shrink:0;height:fit-content">发送</button>
+      </div>
+    </div>`;
+}
+
+async function startCockpit() {
+  S.cockpitTopic = $('c-topic').value;
+  S.cockpitDiff = parseInt($('c-diff').value);
+  S.cockpitHistory = [];
+  $('c-chat').innerHTML = '<div class="text-dim text-center" style="padding:3rem">正在出题…</div>';
+  try {
+    const res = await api('/cockpit/', {
+      method: 'POST',
+      body: JSON.stringify({ topic: S.cockpitTopic, difficulty: S.cockpitDiff, history: [] }),
+    });
+    $('c-chat').innerHTML = '';
+    cockpitBubble('ai', res.reply, res.reasoning);
+    setTimeout(() => renderMath($('c-chat')), 200);
+    if (res.question) S.cockpitHistory.push({ role: 'assistant', content: res.question });
+  } catch (e) {
+    $('c-chat').innerHTML = `<div class="text-dim text-center" style="padding:2rem;font-size:.78rem;color:var(--rose)">出题失败：${esc(e.message)}</div>`;
+  }
+}
+
+async function sendCockpit() {
+  const input = $('c-input');
+  const text = input.value.trim();
+  if (!text) return;
+  cockpitBubble('user', text);
+  input.value = '';
+  S.cockpitHistory.push({ role: 'user', content: text });
+  try {
+    const res = await api('/cockpit/', {
+      method: 'POST',
+      body: JSON.stringify({ topic: S.cockpitTopic, difficulty: S.cockpitDiff, message: text, history: S.cockpitHistory }),
+    });
+    cockpitBubble('ai', res.reply, res.reasoning);
+    S.cockpitHistory.push({ role: 'assistant', content: res.reply });
+    if (res.finished) load_dashboard();
+  } catch (e) {
+    cockpitBubble('ai', `⚠️ 回复失败：${e.message}`, '');
+  }
+}
+
+function cockpitBubble(role, text, reasoning) {
+  const div = document.createElement('div');
+  div.style.cssText = `display:flex;${role === 'user' ? 'justify-content:flex-end' : ''}`;
+  div.innerHTML = html`
+    <div class="chat-bubble ${role === 'ai' ? 'chat-ai' : 'chat-user'}">
+      ${role === 'ai' && reasoning ? html`
+        <details class="chat-think" style="margin-bottom:.75rem">
+          <summary style="cursor:pointer;color:var(--blue);font-size:.7rem;user-select:none">
+            💭 查看思考过程
+          </summary>
+          <div style="margin-top:.5rem;padding:.625rem;background:var(--bg);border-radius:6px;font-size:.75rem;line-height:1.6;color:var(--text-muted);white-space:pre-wrap;max-height:200px;overflow-y:auto">${esc(reasoning)}</div>
+        </details>` : ''}
+      <div class="chat-text" style="line-height:1.6">${esc(text)}</div>
+    </div>`;
+  $('c-chat').appendChild(div);
+  $('c-chat').scrollTop = $('c-chat').scrollHeight;
+  setTimeout(() => {
+    renderMath(div);
+    const thinkContent = div.querySelector('details div');
+    if (thinkContent) renderMath(thinkContent);
+  }, 100);
+}
+
+// ═══════════════════════════════════════════════════════════════
+// Mistakes
+// ═══════════════════════════════════════════════════════════════
+function render_mistakes() {
+  $('content').innerHTML = html`
+    <div class="section"><div class="grid grid-main">
+      <div class="card card-enter">
+        <div class="section-title">错题列表</div>
+        <div id="m-list" class="space-y-2"><span class="text-dim" style="font-size:.75rem">加载中…</span></div>
+      </div>
+      <div class="space-y-3">
+        <div class="card card-enter">
+          <div class="section-title">错因统计</div>
+          <div id="m-stats" class="space-y-2"></div>
+        </div>
+        <div class="card card-enter">
+          <div class="section-title">优先攻克</div>
+          <div id="m-priority" class="space-y-2"></div>
+        </div>
+      </div>
+    </div></div>`;
+}
+
+async function load_mistakes() {
+  const data = await api('/mistakes/');
+  $('m-list').innerHTML = (data.items || []).length
+    ? data.items.map((m, i) => html`
+      <div class="card" style="padding:.75rem;border-radius:var(--radius-sm);background:var(--surface-rise);display:flex;align-items:flex-start;gap:.5rem">
+        <span style="font-size:.65rem;font-weight:700;color:var(--text-muted);width:20px;text-align:center;flex-shrink:0">${i+1}</span>
+        <div style="flex:1;min-width:0">
+          <div class="flex items-center gap-2 mb-1">
+            <span style="font-size:.6rem;padding:.1rem .4rem;border-radius:3px;background:rgba(239,68,68,.1);color:var(--rose)">${esc(m.category)}</span>
+            <span style="color:var(--amber);font-size:.65rem">${m.difficulty_stars}</span>
+          </div>
+          <p style="font-size:.78rem;color:var(--text-dim);line-height:1.5">${esc(m.content)}</p>
+        </div>
+      </div>`).join('')
+    : '<span class="text-dim" style="font-size:.75rem">暂无错题，继续保持！🎉</span>';
+  setTimeout(() => renderMath($('m-list')), 100);
+  $('m-stats').innerHTML = (data.by_error_type || []).length
+    ? data.by_error_type.map(t => html`<div class="flex justify-between items-center" style="font-size:.78rem;padding:.35rem 0;border-bottom:1px solid var(--border)">
+        <span>${esc(t.type)}</span><span style="color:var(--text-muted);font-size:.7rem">${t.count}次</span>
+      </div>`).join('')
+    : '<span class="text-dim" style="font-size:.75rem">暂无统计</span>';
+  $('m-priority').innerHTML = (data.priority || []).length
+    ? data.priority.map(p => html`<div style="font-size:.78rem;border-left:2px solid var(--blue);padding-left:.625rem;padding-top:.25rem;padding-bottom:.25rem;margin-bottom:.5rem">
+        <span style="color:var(--text-dim);line-height:1.5">${esc(p.content || p)}</span>
+      </div>`).join('')
+    : '<span class="text-dim" style="font-size:.75rem">暂无</span>';
+  setTimeout(() => renderMath($('m-priority')), 100);
+}
+
+// ═══════════════════════════════════════════════════════════════
+// Review
+// ═══════════════════════════════════════════════════════════════
+function render_review() {
+  $('content').innerHTML = html`<div class="card card-enter" style="max-width:680px;margin:0 auto">
+    <div class="section-title">今日待复习</div>
+    <div id="r-list" class="space-y-2"><span class="text-dim" style="font-size:.75rem">加载中…</span></div>
+  </div>`;
+}
+
+async function load_review() {
+  const items = await api('/review/');
+  $('r-list').innerHTML = items.length
+    ? items.map(r => html`<div class="card" style="padding:.8rem;display:flex;justify-content:space-between;align-items:flex-start;gap:1rem;border-radius:var(--radius-sm);background:var(--surface-rise)">
+        <div style="flex:1;min-width:0">
+          <div class="flex items-center gap-2 mb-1">
+            <span style="font-size:.6rem;padding:.1rem .4rem;border-radius:3px;background:rgba(59,130,246,.1);color:var(--blue)">${esc(r.category)}</span>
+            <span style="color:var(--amber);font-size:.65rem">${r.difficulty_stars}</span>
+          </div>
+          <p style="font-size:.78rem;color:var(--text-dim);line-height:1.5">${esc(r.content)}</p>
+        </div>
+        <div class="flex flex-col gap-1 flex-shrink-0">
+          <button class="btn btn-ghost btn-sm" onclick="rateReview(${r.id},4)" style="color:var(--emerald);font-size:.65rem;padding:.25rem .5rem">✓ 会了</button>
+          <button class="btn btn-ghost btn-sm" onclick="rateReview(${r.id},1)" style="color:var(--rose);font-size:.65rem;padding:.25rem .5rem">✗ 忘了</button>
+        </div>
+      </div>`).join('')
+    : '<span class="text-dim" style="font-size:.78rem;text-align:center;display:block;padding:2rem">暂无待复习题目，休息一下吧 ☕</span>';
+  setTimeout(() => renderMath($('r-list')), 100);
+}
+async function rateReview(qid, rating) {
+  await api(`/review/${qid}/rating?rating=${rating}`, { method: 'POST' });
+  load_review(); load_dashboard();
+}
+
+// ═══════════════════════════════════════════════════════════════
+// Knowledge Graph
+// ═══════════════════════════════════════════════════════════════
+
+// 知识点分类颜色映射（前端图例渲染用，后端也在 API 中使用）
+const _KG_CATEGORY_COLORS = {
+  "集合与常用逻辑用语": "#ef4444",
+  "不等式": "#f97316",
+  "函数与导数": "#3b82f6",
+  "三角函数": "#10b981",
+  "数列": "#8b5cf6",
+  "平面向量": "#06b6d4",
+  "复数": "#ec4899",
+  "立体几何": "#f59e0b",
+  "平面解析几何": "#14b8a6",
+  "概率统计": "#6366f1",
+  "排列组合": "#a855f7",
+  "推理与证明": "#f43f5e",
+  "数学归纳法": "#0ea5e9",
+  "坐标系与参数方程": "#84cc16",
+  "极坐标": "#84cc16",
+  "选修": "#94a3b8",
+};
+
+function render_graph() {
+  $('content').innerHTML = html`
+    <div class="card page-enter" style="padding:0;overflow:hidden">
+      <div style="padding:.75rem 1rem;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:.5rem">
+        <div class="section-title" style="margin:0">知识点关联图谱</div>
+        <div class="flex gap-2">
+          <button class="btn btn-ghost btn-sm" id="kg-toggle-q" onclick="toggleQuestionNodes()">显示题目</button>
+          <button class="btn btn-ghost btn-sm" onclick="resetGraphZoom()">重置视图</button>
+        </div>
+      </div>
+      <div style="display:flex;flex-direction:column;height:calc(100vh - 8rem)">
+        <div id="kg-container" style="flex:1;min-height:400px;position:relative">
+          <div class="text-dim text-center" style="padding:3rem;font-size:.82rem"><div class="skeleton skeleton-block" style="max-width:200px;margin:0 auto"></div></div>
+        </div>
+        <div id="kg-legend" style="padding:.5rem 1rem;border-top:1px solid var(--border);display:flex;flex-wrap:wrap;gap:.75rem;font-size:.65rem;color:var(--text-muted)"></div>
+      </div>
+      <div id="kg-stats" style="padding:.5rem 1rem;border-top:1px solid var(--border);font-size:.68rem;color:var(--text-muted)"></div>
+    </div>`;
+}
+
+let _showQuestions = false;
+function toggleQuestionNodes() {
+  _showQuestions = !_showQuestions;
+  const btn = $('kg-toggle-q');
+  if (btn) {
+    btn.textContent = _showQuestions ? '隐藏题目' : '显示题目';
+    btn.classList.toggle('active', _showQuestions);
+  }
+  if (S._kgData) drawGraph(S._kgData);
+}
+
+function resetGraphZoom() {
+  const svg = d3.select('#kg-container svg');
+  if (!svg.empty()) {
+    svg.transition().duration(500).call(
+      d3.zoom().transform,
+      d3.zoomIdentity
+    );
+  }
+}
+
+async function load_graph() {
+  try {
+    const data = await api('/knowledge-graph/');
+    S._kgData = data;
+    $('kg-stats').textContent = `${data.stats.node_count} 个节点 · ${data.stats.link_count} 条关联`;
+    if (!data.nodes || data.nodes.length === 0) {
+      $('kg-container').innerHTML = '<div class="text-dim text-center" style="padding:3rem">暂无数据</div>';
+      return;
+    }
+    drawGraph(data);
+  } catch (e) {
+    console.error('知识图谱加载失败:', e);
+    $('kg-container').innerHTML = '<div class="text-dim text-center" style="padding:3rem">加载失败 — ' + esc(e.message) + '</div>';
+  }
+}
+
+/**
+ * 知识图谱 D3 渲染（v2 — 修复多项 bug）：
+ * 1. _KG_CATEGORY_COLORS 现在已在全局定义，图例渲染不再 ReferenceError
+ * 2. 连线颜色使用 l.source.color（此时 source 已被 D3 解析为 node 对象）
+ * 3. 题目节点可见性切换正确更新已有 DOM
+ * 4. 力导向模拟收敛后停止，避免无限循环消耗 CPU
+ * 5. 节点拖拽和缩放正常工作
+ */
+function drawGraph(data) {
+  const container = document.getElementById('kg-container');
+  if (!container) return;
+  let W = container.clientWidth, H = container.clientHeight;
+  if (W < 100) W = 800;
+  if (H < 100) H = 500;
+  container.innerHTML = '';
+
+  const svg = d3.select('#kg-container').append('svg').attr('width', W).attr('height', H);
+  const defs = svg.append('defs');
+  const grad = defs.append('radialGradient').attr('id', 'kg-bg').attr('cx', '50%').attr('cy', '50%').attr('r', '60%');
+  grad.append('stop').attr('offset', '0%').attr('stop-color', '#161b22');
+  grad.append('stop').attr('offset', '100%').attr('stop-color', '#0b0c0f');
+  svg.append('rect').attr('width', W).attr('height', H).attr('fill', 'url(#kg-bg)');
+  const g = svg.append('g');
+
+  // 节点过滤：默认只显示 tag 节点
+  const filteredNodes = data.nodes.filter(n => _showQuestions || n.type === 'tag');
+  const filteredNodeIds = new Set(filteredNodes.map(n => n.id));
+  const filteredLinks = data.links.filter(l => {
+    const sid = typeof l.source === 'object' ? l.source.id : l.source;
+    const tid = typeof l.target === 'object' ? l.target.id : l.target;
+    return filteredNodeIds.has(sid) && filteredNodeIds.has(tid);
+  });
+
+  if (filteredNodes.length === 0) {
+    container.innerHTML = '<div class="text-dim text-center" style="padding:3rem">暂无数据</div>';
+    return;
+  }
+
+  // 为层级布局准备：计算根节点和子节点
+  const rootTagIds = new Set();
+  const childrenOf = new Map();
+  filteredNodes.forEach(n => {
+    if (n.type === 'tag') {
+      childrenOf.set(n.id, []);
+      if (n.parent_id === null || n.parent_id === undefined) {
+        rootTagIds.add(n.id);
+      }
+    }
+  });
+  filteredLinks.filter(l => l.link_type === '层级').forEach(l => {
+    const sid = typeof l.source === 'object' ? l.source.id : l.source;
+    const tid = typeof l.target === 'object' ? l.target.id : l.target;
+    if (childrenOf.has(sid)) {
+      childrenOf.get(sid).push(tid);
+    }
+  });
+
+  // 计算层级深度（BFS）
+  const depthMap = new Map();
+  const queue = [];
+  rootTagIds.forEach(id => { depthMap.set(id, 0); queue.push(id); });
+  while (queue.length > 0) {
+    const cur = queue.shift();
+    const d = depthMap.get(cur);
+    (childrenOf.get(cur) || []).forEach(child => {
+      if (!depthMap.has(child)) {
+        depthMap.set(child, d + 1);
+        queue.push(child);
+      }
+    });
+  }
+
+  // 为每个节点分配初始位置：根节点在中心，子节点分层辐射
+  const centerX = W / 2, centerY = H / 2;
+  const radiusStep = Math.min(W, H) * 0.18;
+
+  filteredNodes.forEach(n => {
+    n._depth = depthMap.get(n.id) || 0;
+    if (n.type === 'tag' && depthMap.has(n.id)) {
+      const depth = depthMap.get(n.id);
+      // 同一深度的节点均匀分布在圆周上
+      const siblings = filteredNodes.filter(m => m.type === 'tag' && depthMap.get(m.id) === depth);
+      const idx = siblings.indexOf(n);
+      const angle = depth === 0 ? 0 : (idx / siblings.length) * Math.PI * 2 - Math.PI / 2;
+      const r = depth === 0 ? 0 : depth * radiusStep;
+      n.x = centerX + Math.cos(angle) * r;
+      n.y = centerY + Math.sin(angle) * r;
+    } else if (n.type === 'question') {
+      n.x = centerX + (Math.random() - 0.5) * W * 0.5;
+      n.y = centerY + (Math.random() - 0.5) * H * 0.5;
+    } else {
+      n.x = centerX + (Math.random() - 0.5) * 200;
+      n.y = centerY + (Math.random() - 0.5) * 200;
+    }
+  });
+
+  // 力导向模拟配置（优化：更快收敛、更稳定）
+  const simulation = d3.forceSimulation(filteredNodes)
+    .force('link', d3.forceLink(filteredLinks).id(d => d.id)
+      .distance(d => {
+        if (d.link_type === '层级') return 80;
+        if (d.link_type === '同考点') return 120;
+        return 150;
+      })
+      .strength(d => {
+        if (d.link_type === '层级') return 0.7;
+        if (d.link_type === '同考点') return (d.strength || 0.5) * 0.4;
+        return 0.15;
+      }))
+    .force('charge', d3.forceManyBody().strength(d => {
+      if (d._depth === 0) return -600;
+      if (d.type === 'tag') return -250;
+      return -60;
+    }))
+    .force('center', d3.forceCenter(centerX, centerY).strength(0.05))
+    .force('collision', d3.forceCollide().radius(d => {
+      if (d.type === 'tag') return 20 + d.importance * 8;
+      return 10;
+    }))
+    .alphaDecay(0.03)  // 更快收敛（从0.015提升）
+    .velocityDecay(0.6); // 更稳定（从0.4提升）
+
+  // 连线（修复：使用 d.source.color，D3 会自动将 string ID 解析为 node 对象）
+  const link = g.append('g').selectAll('line').data(filteredLinks).join('line')
+    .attr('stroke', d => {
+      if (d.link_type === '层级') return '#334155';
+      // D3 forceLink 会在 tick 前解析 string ID → node 对象
+      const src = d.source;
+      return (typeof src === 'object' && src.color) ? src.color : '#475569';
+    })
+    .attr('stroke-opacity', d => {
+      if (d.link_type === '层级') return 0.25;
+      if (d.link_type === '同考点') return Math.min(0.6, (d.strength || 0.5) * 0.7);
+      return 0.15;
+    })
+    .attr('stroke-width', d => {
+      if (d.link_type === '层级') return 1.2;
+      if (d.link_type === '同考点') return Math.max(1, (d.strength || 0.5) * 2);
+      return 0.6;
+    })
+    .attr('stroke-dasharray', d => d.link_type === '层级' ? '4,4' : 'none');
+
+  // 节点组
+  const nodeGroup = g.append('g').selectAll('g').data(filteredNodes).join('g').style('cursor', 'pointer');
+
+  // 知识点节点的光晕效果
+  nodeGroup.filter(d => d.type === 'tag').append('circle')
+    .attr('r', d => 14 + d.importance * 8)
+    .attr('fill', 'none')
+    .attr('stroke', d => d.color || '#64748b')
+    .attr('stroke-width', 1)
+    .attr('stroke-opacity', 0.15);
+
+  // 节点圆形（修复：题目节点可见性正确）
+  nodeGroup.append('circle')
+    .attr('r', d => {
+      if (d.type === 'tag') return 10 + (d._depth === 0 ? 8 : 0) + d.importance * 6;
+      return 5;
+    })
+    .attr('fill', d => d.color || '#64748b')
+    .attr('stroke', d => d.type === 'tag' ? '#0b0c0f' : (d.color || '#64748b'))
+    .attr('stroke-width', d => d.type === 'tag' ? 2.5 : 1)
+    .attr('opacity', d => {
+      if (d.type === 'question') return _showQuestions ? 0.6 : 0;
+      return 0.9;
+    });
+
+  // 节点标签（仅知识点显示）
+  nodeGroup.filter(d => d.type === 'tag').append('text')
+    .text(d => d.label)
+    .attr('font-size', d => d._depth === 0 ? '11px' : '9px')
+    .attr('fill', d => d._depth === 0 ? '#f1f5f9' : '#94a3b8')
+    .attr('font-weight', d => d._depth === 0 ? '600' : '400')
+    .attr('text-anchor', 'middle')
+    .attr('dy', d => 18 + d.importance * 6)
+    .style('pointer-events', 'none')
+    .style('text-shadow', '0 1px 4px rgba(0,0,0,.9)');
+
+  // 题目节点标签（仅显示ID，可见性跟随节点）
+  nodeGroup.filter(d => d.type === 'question').append('text')
+    .text(d => d.id.substring(1))
+    .attr('font-size', '7px')
+    .attr('fill', '#64748b')
+    .attr('text-anchor', 'middle')
+    .attr('dy', 14)
+    .style('pointer-events', 'none')
+    .style('opacity', _showQuestions ? 0.5 : 0);
+
+  // 交互：悬停高亮
+  nodeGroup.on('mouseover', function(event, d) {
+    d3.select(this).select('circle:first-child')
+      .transition().duration(150)
+      .attr('stroke-width', 3)
+      .attr('opacity', 1);
+    // 高亮相关连线
+    link.transition().duration(150)
+      .attr('stroke-opacity', l => {
+        const sid = l.source.id || l.source;
+        const tid = l.target.id || l.target;
+        return (sid === d.id || tid === d.id) ? 0.7 : 0.03;
+      });
+  }).on('mouseout', function() {
+    d3.select(this).select('circle:first-child')
+      .transition().duration(150)
+      .attr('stroke-width', d => d.type === 'tag' ? 2.5 : 1)
+      .attr('opacity', d => d.type === 'question' ? (_showQuestions ? 0.6 : 0) : 0.9);
+    link.transition().duration(150)
+      .attr('stroke-opacity', d => {
+        if (d.link_type === '层级') return 0.25;
+        if (d.link_type === '同考点') return Math.min(0.6, (d.strength || 0.5) * 0.7);
+        return 0.15;
+      });
+  });
+
+  // 拖拽
+  nodeGroup.call(d3.drag()
+    .on('start', (event, d) => { if (!event.active) simulation.alphaTarget(0.3).restart(); d.fx = d.x; d.fy = d.y; })
+    .on('drag', (event, d) => { d.fx = event.x; d.fy = event.y; })
+    .on('end', (event, d) => { if (!event.active) simulation.alphaTarget(0); d.fx = null; d.fy = null; }));
+
+  // 缩放
+  const zoom = d3.zoom().scaleExtent([0.2, 5]).on('zoom', (event) => { g.attr('transform', event.transform); });
+  svg.call(zoom);
+
+  simulation.on('tick', () => {
+    link.attr('x1', d => d.source.x).attr('y1', d => d.source.y)
+        .attr('x2', d => d.target.x).attr('y2', d => d.target.y);
+    nodeGroup.attr('transform', d => `translate(${d.x},${d.y})`);
+  });
+
+  // 模拟结束后停止，避免持续跳动
+  simulation.on('end', () => {
+    simulation.stop();
+  });
+
+  // 设置超时强制停止（兜底方案，防止模拟永不收敛）
+  setTimeout(() => {
+    if (simulation.alpha() > 0.001) {
+      simulation.stop();
+    }
+  }, 3000);
+
+  // 生成图例（修复：_KG_CATEGORY_COLORS 现在已在全局定义）
+  const categories = [...new Set(filteredNodes.filter(n => n.type === 'tag').map(n => n.category).filter(Boolean))];
+  const legendEl = document.getElementById('kg-legend');
+  if (legendEl) {
+    legendEl.innerHTML = categories.map(cat => {
+      const color = _KG_CATEGORY_COLORS[cat] || '#64748b';
+      const count = filteredNodes.filter(n => n.category === cat && n.type === 'tag').length;
+      return `<span style="display:inline-flex;align-items:center;gap:4px"><span style="width:8px;height:8px;border-radius:50%;background:${color};display:inline-block"></span>${esc(cat)} (${count})</span>`;
+    }).join('');
+  }
+}
+
+// ═══════════════════════════════════════════════════════════════
+// Report
+// ═══════════════════════════════════════════════════════════════
+function render_report() {
+  $('content').innerHTML = html`
+    <div class="section"><div class="grid grid-2">
+      <div class="card card-enter">
+        <div class="section-title">📅 学习连续天数</div>
+        <div id="chart-streak"><div class="skeleton skeleton-block"></div></div>
+      </div>
+      <div class="card card-enter">
+        <div class="section-title">📊 正确率对比</div>
+        <div id="chart-accuracy"><div class="skeleton skeleton-block"></div></div>
+      </div>
+    </div></div>
+    <div class="section"><div class="card card-enter">
+      <div class="section-title">🔥 知识点掌握热力图</div>
+      <div id="chart-mastery"><div class="skeleton skeleton-block"></div></div>
+    </div></div>`;
+}
+
+async function load_report() {
+  for (const name of ['streak', 'accuracy', 'mastery']) {
+    try {
+      const r = await api(`/report/chart/${name}`);
+      if (r.success && r.image) {
+        const el = document.getElementById(`chart-${name}`);
+        el.innerHTML = html`<img class="graph-img" src="data:image/png;base64,${r.image}" alt="${name}" style="max-height:300px;object-fit:contain">`;
+      } else {
+        const el = document.getElementById(`chart-${name}`);
+        el.innerHTML = '<span class="text-dim" style="font-size:.75rem">暂无数据，完成一些题目后图表将自动更新</span>';
+      }
+    } catch (e) {
+      const el = document.getElementById(`chart-${name}`);
+      el.innerHTML = '<span class="text-dim" style="font-size:.75rem">图表加载失败</span>';
+    }
+  }
+}
+
+// ═══════════════════════════════════════════════════════════════
+// Settings
+// ═══════════════════════════════════════════════════════════════
+function render_settings() {
+  $('content').innerHTML = html`
+    <div style="max-width:640px;margin:0 auto">
+      <!-- API Key -->
+      <div class="card card-enter" style="margin-bottom:1.25rem">
+        <div class="section-title">🔑 API Key</div>
+        <p style="font-size:.72rem;color:var(--text-muted);margin-bottom:.75rem">不填 Key 时自动使用本地 Ollama 模型，完全离线可用。</p>
+        <div class="flex gap-2 items-center">
+          <input id="s-key" type="password" placeholder="sk-xxxxxxxxxx" style="flex:1">
+          <button class="btn btn-ghost btn-sm" onclick="toggleKeyVisibility()" id="s-key-toggle">👁</button>
+        </div>
+      </div>
+
+      <!-- Learning Goals -->
+      <div class="card card-enter" style="margin-bottom:1.25rem">
+        <div class="section-title">🎯 学习目标</div>
+        <div class="grid grid-2" style="gap:1rem">
+          <div>
+            <label style="font-size:.72rem;color:var(--text-dim)">每日 XP 目标</label>
+            <input id="s-xp" type="number" value="100" class="mt-2" style="width:100%">
+          </div>
+          <div>
+            <label style="font-size:.72rem;color:var(--text-dim)">主题</label>
+            <select id="s-theme" class="mt-2" style="width:100%">
+              <option value="dark">深色</option>
+              <option value="light">浅色</option>
+            </select>
+          </div>
+        </div>
+      </div>
+
+      <!-- AI Models -->
+      <div class="card card-enter" style="margin-bottom:1.25rem">
+        <div class="section-title">🤖 AI 模型</div>
+        <div class="grid grid-2" style="gap:1rem">
+          <div>
+            <label style="font-size:.72rem;color:var(--text-dim)">本地模型</label>
+            <select id="s-ollama-model" class="mt-2" style="width:100%">
+              <option value="deepseek-r1:8b">deepseek-r1:8b</option>
+              <option value="deepseek-r1:7b">deepseek-r1:7b</option>
+              <option value="qwen2.5:7b">qwen2.5:7b</option>
+              <option value="gemma2:9b">gemma2:9b</option>
+            </select>
+          </div>
+          <div>
+            <label style="font-size:.72rem;color:var(--text-dim)">云端模型</label>
+            <select id="s-deepseek-model" class="mt-2" style="width:100%">
+              <option value="deepseek-reasoner">deepseek-reasoner</option>
+              <option value="deepseek-chat">deepseek-chat</option>
+            </select>
+          </div>
+        </div>
+        <div class="flex items-center gap-2 mt-3">
+          <input id="s-prefer-local" type="checkbox" checked style="width:auto;accent-color:var(--blue)">
+          <label for="s-prefer-local" style="font-size:.75rem;color:var(--text-dim)">优先使用本地模型</label>
+        </div>
+      </div>
+
+      <!-- Model Status -->
+      <div class="card card-enter" style="margin-bottom:1.25rem">
+        <div class="section-title">📡 模型状态</div>
+        <div id="s-model-status" style="font-size:.78rem;color:var(--text-dim);line-height:2">
+          <div class="flex items-center justify-between">
+            <span>本地 Ollama</span>
+            <span id="s-ollama-status" style="color:var(--text-muted)">加载中…</span>
+          </div>
+          <div class="flex items-center justify-between">
+            <span>DeepSeek API</span>
+            <span id="s-api-status" style="color:var(--text-muted)">—</span>
+          </div>
+          <div class="flex items-center justify-between">
+            <span>缓存命中率</span>
+            <span id="s-cache-hit" style="color:var(--text-muted)">—</span>
+          </div>
+          <div class="flex items-center justify-between">
+            <span>平均延迟</span>
+            <span id="s-latency" style="color:var(--text-muted)">—</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Actions -->
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:.75rem">
+        <div style="font-size:.72rem;color:var(--text-muted)">
+          Apex v5.2 — 深度学习知识引擎
+        </div>
+        <div class="flex gap-2">
+          <button class="btn btn-ghost btn-sm" onclick="resetSettings()">重置</button>
+          <button class="btn btn-primary" onclick="saveSettings()">💾 保存</button>
+        </div>
+      </div>
+    </div>`;
+}
+
+async function load_settings() {
+  const s = await api('/settings/');
+  S.settings = s;
+  $('s-key').value = s.deepseek_key_set ? '••••••••' : '';
+  $('s-xp').value = s.daily_xp_goal || 100;
+  $('s-theme').value = s.theme || 'dark';
+  // 应用主题
+  applyTheme(s.theme || 'dark');
+  $('s-ollama-model').value = s.ollama_model || 'deepseek-r1:8b';
+  $('s-prefer-local').checked = s.prefer_local !== false;
+
+  // 模型状态
+  const oStatus = $('s-ollama-status');
+  if (s.ollama_available) {
+    oStatus.innerHTML = `<span style="color:var(--emerald)">✅ 已连接</span> <span style="color:var(--text-muted);font-size:.7rem">(${s.ollama_models.join(', ') || '无模型'})</span>`;
+  } else {
+    oStatus.innerHTML = `<span style="color:var(--rose)">❌ 未检测到</span>`;
+  }
+
+  const aStatus = $('s-api-status');
+  aStatus.innerHTML = s.has_deepseek_key
+    ? '<span style="color:var(--emerald)">✅ 已配置</span>'
+    : '<span style="color:var(--text-muted)">未配置</span>';
+
+  const cache = s.cache || {};
+  $('s-cache-hit').textContent = cache.hit_rate ? `${cache.hit_rate}%` : '—';
+
+  const load = s.load || {};
+  const overall = load.overall || {};
+  $('s-latency').textContent = overall.count ? `${overall.avg_ms}ms` : '—';
+
+  // 徽章状态更新
+  const ollamaBadge = $('badge-ollama');
+  const deepseekBadge = $('badge-deepseek');
+  
+  if (s.ollama_available) {
+    ollamaBadge.style.display = 'block';
+    ollamaBadge.textContent = '🟢 Ollama 就绪';
+    ollamaBadge.style.opacity = '1';
+  } else {
+    ollamaBadge.style.display = 'block';
+    ollamaBadge.textContent = '⚪ Ollama 未检测';
+    ollamaBadge.style.opacity = '.5';
+  }
+  
+  if (s.deepseek_key_set) {
+    deepseekBadge.style.display = 'block';
+    deepseekBadge.textContent = '🔵 DeepSeek 已配置';
+    deepseekBadge.style.opacity = '1';
+  } else {
+    deepseekBadge.style.display = 'block';
+    deepseekBadge.textContent = '⚪ DeepSeek 未配置';
+    deepseekBadge.style.opacity = '.5';
+  }
+}
+
+function toggleKeyVisibility() {
+  const inp = $('s-key');
+  inp.type = inp.type === 'password' ? 'text' : 'password';
+}
+
+async function saveSettings() {
+  const key = $('s-key').value.trim();
+  const xp = parseInt($('s-xp').value) || 100;
+  const theme = $('s-theme').value;
+  const ollamaModel = $('s-ollama-model').value;
+  const preferLocal = $('s-prefer-local').checked;
+
+  const payload = {
+    daily_xp_goal: xp,
+    theme: theme,
+    ollama_model: ollamaModel,
+    prefer_local: preferLocal,
+  };
+  if (key && key !== '••••••••') payload.deepseek_key = key;
+
+  try {
+    await api('/settings/', { method: 'POST', body: JSON.stringify(payload) });
+    applyTheme(theme);
+    showToast('设置已保存 ✓');
+    load_settings();
+  } catch (e) {
+    showToast('保存失败：' + e.message);
+  }
+}
+
+async function resetSettings() {
+  if (!confirm('确定要重置所有设置为默认值吗？')) return;
+  try {
+    await api('/settings/', {
+      method: 'POST',
+      body: JSON.stringify({
+        daily_xp_goal: 100,
+        theme: 'dark',
+        ollama_model: 'deepseek-r1:8b',
+        prefer_local: true,
+      }),
+    });
+    showToast('已重置为默认值');
+    load_settings();
+  } catch (e) {
+    showToast('重置失败：' + e.message);
+  }
+}
+
+// Init
+nav('dashboard');
+load_dashboard();
+load_settings();
+
+// 定时刷新状态（每60秒刷新一次，确保状态及时更新）
+setInterval(() => {
+  if (S.page === 'settings' || S.page === 'dashboard') {
+    load_settings().catch(() => {});
+  }
+}, 60000);
+</script>
+</body>
+</html>

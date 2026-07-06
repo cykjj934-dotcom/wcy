@@ -1,0 +1,19 @@
+[project]
+name = "apex-import"
+version = "0.1.0"
+description = "Project Apex 文档导入解析：Word/文本/Markdown 解析、批量导入、预览、历史与回滚"
+requires-python = ">=3.12"
+readme = "README.md"
+dependencies = [
+    "apex-db",
+    "apex-library",
+    "apex-logger",
+    "python-docx>=1.0",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["apex_import"]

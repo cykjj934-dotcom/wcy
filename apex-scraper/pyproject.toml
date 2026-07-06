@@ -1,0 +1,14 @@
+[project]
+name = "apex-scraper"
+version = "0.1.0"
+description = "Project Apex — 每日自动爬虫搜题入库（中高档题 + 超纲题），带查重"
+requires-python = ">=3.12"
+dependencies = [
+    "apex-config",
+    "apex-db",
+    "apex-library",
+    "apex-logger",
+    "apex-jobqueue",
+    "httpx>=0.28.0",
+    "beautifulsoup4>=4.12.0",
+]

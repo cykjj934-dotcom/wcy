@@ -1,0 +1,377 @@
+[
+  {
+    "name": "集合与逻辑",
+    "importance": 0.5,
+    "difficulty": 0.2,
+    "children": [
+      {
+        "name": "集合运算",
+        "importance": 0.5,
+        "difficulty": 0.2,
+        "children": [
+          {
+            "name": "交并补运算",
+            "importance": 0.5,
+            "difficulty": 0.2
+          },
+          {
+            "name": "子集与真子集",
+            "importance": 0.4,
+            "difficulty": 0.2
+          }
+        ]
+      },
+      {
+        "name": "常用逻辑用语",
+        "importance": 0.4,
+        "difficulty": 0.3,
+        "children": [
+          {
+            "name": "充分必要条件",
+            "importance": 0.6,
+            "difficulty": 0.4
+          },
+          {
+            "name": "全称与存在量词",
+            "importance": 0.4,
+            "difficulty": 0.3
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "函数",
+    "importance": 0.9,
+    "difficulty": 0.5,
+    "children": [
+      {
+        "name": "函数性质",
+        "importance": 0.9,
+        "difficulty": 0.5,
+        "children": [
+          {
+            "name": "单调性",
+            "importance": 0.9,
+            "difficulty": 0.5
+          },
+          {
+            "name": "奇偶性",
+            "importance": 0.8,
+            "difficulty": 0.4
+          },
+          {
+            "name": "周期性",
+            "importance": 0.6,
+            "difficulty": 0.5
+          }
+        ]
+      },
+      {
+        "name": "基本初等函数",
+        "importance": 0.8,
+        "difficulty": 0.5,
+        "children": [
+          {
+            "name": "指数函数",
+            "importance": 0.7,
+            "difficulty": 0.5
+          },
+          {
+            "name": "对数函数",
+            "importance": 0.7,
+            "difficulty": 0.5
+          },
+          {
+            "name": "幂函数",
+            "importance": 0.5,
+            "difficulty": 0.4
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "三角函数",
+    "importance": 0.85,
+    "difficulty": 0.55,
+    "children": [
+      {
+        "name": "三角恒等变换",
+        "importance": 0.8,
+        "difficulty": 0.6,
+        "children": [
+          {
+            "name": "和差角公式",
+            "importance": 0.8,
+            "difficulty": 0.6
+          },
+          {
+            "name": "二倍角公式",
+            "importance": 0.7,
+            "difficulty": 0.5
+          }
+        ]
+      },
+      {
+        "name": "三角函数图象与性质",
+        "importance": 0.8,
+        "difficulty": 0.5,
+        "children": [
+          {
+            "name": "正弦型函数",
+            "importance": 0.8,
+            "difficulty": 0.5
+          },
+          {
+            "name": "解三角形",
+            "importance": 0.8,
+            "difficulty": 0.6
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "数列",
+    "importance": 0.8,
+    "difficulty": 0.6,
+    "children": [
+      {
+        "name": "等差数列",
+        "importance": 0.8,
+        "difficulty": 0.5,
+        "children": [
+          {
+            "name": "等差通项与求和",
+            "importance": 0.8,
+            "difficulty": 0.5
+          }
+        ]
+      },
+      {
+        "name": "等比数列",
+        "importance": 0.8,
+        "difficulty": 0.5,
+        "children": [
+          {
+            "name": "等比通项与求和",
+            "importance": 0.8,
+            "difficulty": 0.5
+          }
+        ]
+      },
+      {
+        "name": "数列求和方法",
+        "importance": 0.7,
+        "difficulty": 0.7,
+        "children": [
+          {
+            "name": "错位相减法",
+            "importance": 0.7,
+            "difficulty": 0.7
+          },
+          {
+            "name": "裂项相消法",
+            "importance": 0.7,
+            "difficulty": 0.6
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "不等式",
+    "importance": 0.7,
+    "difficulty": 0.6,
+    "children": [
+      {
+        "name": "基本不等式",
+        "importance": 0.7,
+        "difficulty": 0.6,
+        "children": [
+          {
+            "name": "均值不等式",
+            "importance": 0.7,
+            "difficulty": 0.6
+          }
+        ]
+      },
+      {
+        "name": "不等式求解",
+        "importance": 0.6,
+        "difficulty": 0.5,
+        "children": [
+          {
+            "name": "一元二次不等式",
+            "importance": 0.6,
+            "difficulty": 0.4
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "立体几何",
+    "importance": 0.8,
+    "difficulty": 0.6,
+    "children": [
+      {
+        "name": "空间位置关系",
+        "importance": 0.8,
+        "difficulty": 0.6,
+        "children": [
+          {
+            "name": "线面平行与垂直",
+            "importance": 0.8,
+            "difficulty": 0.6
+          }
+        ]
+      },
+      {
+        "name": "空间向量法",
+        "importance": 0.8,
+        "difficulty": 0.7,
+        "children": [
+          {
+            "name": "二面角的向量求法",
+            "importance": 0.8,
+            "difficulty": 0.7
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "解析几何",
+    "importance": 0.85,
+    "difficulty": 0.75,
+    "children": [
+      {
+        "name": "直线与圆",
+        "importance": 0.7,
+        "difficulty": 0.5,
+        "children": [
+          {
+            "name": "直线方程",
+            "importance": 0.6,
+            "difficulty": 0.4
+          }
+        ]
+      },
+      {
+        "name": "圆锥曲线",
+        "importance": 0.9,
+        "difficulty": 0.8,
+        "children": [
+          {
+            "name": "椭圆的标准方程",
+            "importance": 0.8,
+            "difficulty": 0.7
+          },
+          {
+            "name": "抛物线与直线",
+            "importance": 0.8,
+            "difficulty": 0.8
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "导数",
+    "importance": 0.95,
+    "difficulty": 0.8,
+    "children": [
+      {
+        "name": "导数运算",
+        "importance": 0.8,
+        "difficulty": 0.5,
+        "children": [
+          {
+            "name": "求导法则",
+            "importance": 0.8,
+            "difficulty": 0.5
+          }
+        ]
+      },
+      {
+        "name": "导数应用",
+        "importance": 0.95,
+        "difficulty": 0.85,
+        "children": [
+          {
+            "name": "求极值与最值",
+            "importance": 0.9,
+            "difficulty": 0.8
+          },
+          {
+            "name": "导数与单调性",
+            "importance": 0.9,
+            "difficulty": 0.8
+          },
+          {
+            "name": "恒成立与零点问题",
+            "importance": 0.85,
+            "difficulty": 0.9
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "向量",
+    "importance": 0.7,
+    "difficulty": 0.5,
+    "children": [
+      {
+        "name": "平面向量",
+        "importance": 0.7,
+        "difficulty": 0.5,
+        "children": [
+          {
+            "name": "数量积运算",
+            "importance": 0.7,
+            "difficulty": 0.5
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "概率统计",
+    "importance": 0.75,
+    "difficulty": 0.6,
+    "children": [
+      {
+        "name": "概率",
+        "importance": 0.7,
+        "difficulty": 0.6,
+        "children": [
+          {
+            "name": "古典概型",
+            "importance": 0.6,
+            "difficulty": 0.4
+          },
+          {
+            "name": "条件概率",
+            "importance": 0.7,
+            "difficulty": 0.7
+          }
+        ]
+      },
+      {
+        "name": "统计",
+        "importance": 0.6,
+        "difficulty": 0.5,
+        "children": [
+          {
+            "name": "随机变量分布列",
+            "importance": 0.7,
+            "difficulty": 0.6
+          }
+        ]
+      }
+    ]
+  }
+]

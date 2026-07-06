@@ -1,0 +1,20 @@
+[project]
+name = "apex-seed"
+version = "0.1.0"
+description = "Project Apex 种子数据与初始化：知识点体系、经典题库、系统标签、成就、方法论、资源包"
+requires-python = ">=3.12"
+readme = "README.md"
+dependencies = [
+    "apex-db",
+    "apex-crypto",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["apex_seed"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"apex_seed/data" = "apex_seed/data"

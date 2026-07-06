@@ -1,0 +1,24 @@
+[project]
+name = "apex-classifier"
+version = "0.1.0"
+description = "Project Apex 自动归类引擎：本地规则 + AI 校准的分类、知识点提取、自动打标签/关联、质量评估、批量归类"
+requires-python = ">=3.12"
+readme = "README.md"
+dependencies = [
+    "apex-db",
+    "apex-math",
+    "apex-deepseek",
+    "apex-links",
+    "apex-tags",
+    "apex-logger",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["apex_classifier"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"apex_classifier/prompts" = "apex_classifier/prompts"

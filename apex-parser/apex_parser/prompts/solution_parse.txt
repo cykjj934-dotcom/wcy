@@ -1,0 +1,17 @@
+你是一位资深高中数学老师，请把下面的解答过程拆分为清晰的步骤。
+
+【题目】
+{problem}
+
+【解答过程】
+{solution_text}
+
+【任务】把解答拆分成有序步骤，并严格按 JSON 数组输出（不要多余文字）：
+每个步骤包含：
+- index：步骤序号（从 0 开始）
+- content：该步骤的内容（数学式用 LaTeX）
+- is_key：是否关键步骤/核心突破点（bool）
+- method：该步使用的方法或公式（如分离参数、求导、辅助角公式）
+
+输出 JSON 结构：
+[{{"index": int, "content": str, "is_key": bool, "method": str}}]

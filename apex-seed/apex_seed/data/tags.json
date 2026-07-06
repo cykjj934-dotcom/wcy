@@ -1,0 +1,157 @@
+[
+  {
+    "name": "经典题",
+    "color": "#E63946",
+    "group": "质量"
+  },
+  {
+    "name": "母题",
+    "color": "#D62828",
+    "group": "质量"
+  },
+  {
+    "name": "好题",
+    "color": "#F77F00",
+    "group": "质量"
+  },
+  {
+    "name": "易错题",
+    "color": "#FCBF49",
+    "group": "质量"
+  },
+  {
+    "name": "陷阱题",
+    "color": "#EAE2B7",
+    "group": "质量"
+  },
+  {
+    "name": "送分题",
+    "color": "#90BE6D",
+    "group": "难度"
+  },
+  {
+    "name": "基础题",
+    "color": "#43AA8B",
+    "group": "难度"
+  },
+  {
+    "name": "中档题",
+    "color": "#4D908E",
+    "group": "难度"
+  },
+  {
+    "name": "压轴题",
+    "color": "#577590",
+    "group": "难度"
+  },
+  {
+    "name": "数形结合",
+    "color": "#277DA1",
+    "group": "方法"
+  },
+  {
+    "name": "分类讨论",
+    "color": "#4361EE",
+    "group": "方法"
+  },
+  {
+    "name": "换元法",
+    "color": "#3A0CA3",
+    "group": "方法"
+  },
+  {
+    "name": "构造法",
+    "color": "#7209B7",
+    "group": "方法"
+  },
+  {
+    "name": "分离参数",
+    "color": "#B5179E",
+    "group": "方法"
+  },
+  {
+    "name": "整体代换",
+    "color": "#560BAD",
+    "group": "方法"
+  },
+  {
+    "name": "特殊值法",
+    "color": "#480CA8",
+    "group": "方法"
+  },
+  {
+    "name": "放缩法",
+    "color": "#3F37C9",
+    "group": "方法"
+  },
+  {
+    "name": "高考真题",
+    "color": "#06D6A0",
+    "group": "来源"
+  },
+  {
+    "name": "模拟题",
+    "color": "#118AB2",
+    "group": "来源"
+  },
+  {
+    "name": "课本例题",
+    "color": "#073B4C",
+    "group": "来源"
+  },
+  {
+    "name": "竞赛题",
+    "color": "#EF476F",
+    "group": "来源"
+  },
+  {
+    "name": "选择题",
+    "color": "#8AC926",
+    "group": "题型"
+  },
+  {
+    "name": "填空题",
+    "color": "#1982C4",
+    "group": "题型"
+  },
+  {
+    "name": "解答题",
+    "color": "#6A4C93",
+    "group": "题型"
+  },
+  {
+    "name": "证明题",
+    "color": "#FF595E",
+    "group": "题型"
+  },
+  {
+    "name": "待复习",
+    "color": "#FFCA3A",
+    "group": "状态"
+  },
+  {
+    "name": "已掌握",
+    "color": "#52A675",
+    "group": "状态"
+  },
+  {
+    "name": "需精练",
+    "color": "#FF924C",
+    "group": "状态"
+  },
+  {
+    "name": "收藏",
+    "color": "#F4A261",
+    "group": "状态"
+  },
+  {
+    "name": "重点",
+    "color": "#E76F51",
+    "group": "状态"
+  },
+  {
+    "name": "考前必看",
+    "color": "#9B2226",
+    "group": "状态"
+  }
+]

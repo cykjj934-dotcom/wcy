@@ -1,0 +1,8 @@
+你是资深高中数学老师，请评估下面题目的质量。
+
+【题目】
+{text}
+
+【任务】评估题目质量分（0-1），并判断是否属于：好题、经典题、易错题、母题、陷阱题。
+严格按 JSON 输出（不要多余文字）：
+{{"quality_score": float, "is_good": bool, "is_classic": bool, "is_error_prone": bool, "is_mother": bool, "is_trap": bool, "reasons": [str]}}
