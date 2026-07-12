@@ -44,8 +44,7 @@ class AppInitializer:
 
     def ensure_directories(self) -> None:
         """确保所有数据目录存在。"""
-        for attr in ("data_dir", "backup_dir", "export_dir", "temp_dir",
-                     "review_dir", "mindmap_dir"):
+        for attr in ("data_dir", "backup_dir", "export_dir", "temp_dir"):
             path = getattr(self.config, attr, None)
             if path is not None:
                 path.mkdir(parents=True, exist_ok=True)

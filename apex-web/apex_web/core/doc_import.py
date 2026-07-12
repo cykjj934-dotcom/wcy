@@ -160,7 +160,7 @@ def _ai_enrich(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
     try:
         from .cockpit import get_airouter
         router = get_airouter()
-        decision = router.decide(3, task_type="generate")
+        decision = router.decide(3, task_type="doc")
         if not decision.usable:
             return items
         payload = [

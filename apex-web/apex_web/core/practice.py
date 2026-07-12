@@ -580,12 +580,13 @@ def _build_grade_prompt(db: Database, qid: int, user_answer: str) -> dict[str, A
 
 
 def grade_solution(db: Database, qid: int, user_answer: str) -> dict[str, Any]:
-    """解答题 AI 批改（本地 Ollama，同步阻塞，调用方放线程池）。
+    """解答题 AI 批改（同步阻塞，调用方放线程池）。
 
-    大厂对标：拍照批改类产品的核心能力就是模型按步骤给分。
-    本地实现：qwen2.5-math:7b 按参考答案逐步核对 → {score 0-100, verdict, steps[]}。
-    离线降级：Ollama 不可用时返回 need_self_review=True，前端让学生对照
-    参考答案自评，绝不给出瞎猜的分数。
+    大厂对标：拍照批改类产品的核心能力就是模型按步骤给分。走 strong 槽
+    （默认外部 API 旗舰模型，离线自动降级本地 Ollama），按参考答案逐步
+    核对 → {score 0-100, verdict, steps[]}。
+    全部引擎不可用时返回 need_self_review=True，前端让学生对照参考答案
+    自评，绝不给出瞎猜的分数。
     """
     prompt_data = _build_grade_prompt(db, qid, user_answer)
     if not prompt_data.get("ok"):
@@ -1020,7 +1021,7 @@ def resolve_to_child(db: Database, qid: int | None, *, allow_ai_generation: bool
             f"【母题】\n题目: {row['content']}\n答案: {row['answer']}\n\n"
             f"输出示例: [{{'content':'题目1','answer':'答案1'}},...]"
         )
-        decision = airouter.decide(difficulty=3, message=prompt, task_type="chat")
+        decision = airouter.decide(difficulty=3, message=prompt, task_type="enrich")
         reply_tuple = airouter._complete(decision, prompt, system="你是一个高考数学命题专家。", temperature=0.3)
         reply = reply_tuple[0] if reply_tuple else ""
         

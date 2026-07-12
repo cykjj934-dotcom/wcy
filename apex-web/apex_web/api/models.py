@@ -114,3 +114,15 @@ class SettingsUpdate(BaseModel):
     ollama_model: str | None = None
     show_reasoning: str | None = None
     gaokao_year: int | None = None  # 0 = 按年级自动推算
+    # ---- AI 引擎（服务器级，仅管理员；None = 不修改，空串 = 清空/回预设）----
+    api_enabled: bool | None = None
+    api_provider: str | None = None
+    api_key: str | None = None            # 走 set_api_key 加密通道，不进 config.json
+    api_base_url: str | None = None
+    api_model: str | None = None
+    api_model_fast: str | None = None
+    api_monthly_budget: float | None = None
+    prefer_local_model: bool | None = None
+    vision_provider: str | None = None
+    vision_api_key: str | None = None
+    vision_model: str | None = None

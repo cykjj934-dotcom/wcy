@@ -171,6 +171,121 @@ class TestCockpitLogic:
         assert monitor.is_degraded("api") is False
 
 
+class _FakeApiConfig:
+    """API 优先路由测试用的最小配置对象。"""
+
+    def __init__(self, **overrides):
+        self.api_enabled = True
+        self.api_provider = "deepseek"
+        self.api_key = "sk-test-key"
+        self.api_base_url = ""
+        self.api_model = ""
+        self.api_model_fast = ""
+        self.api_timeout = 30
+        self.api_monthly_budget = 200.0
+        self.api_overflow_threshold = 2
+        self.vision_provider = ""
+        self.vision_api_key = ""
+        self.vision_model = ""
+        self.ollama_base_url = "http://localhost:11434"
+        self.ollama_model = "qwen2.5-math:7b"
+        self.ollama_timeout = 60
+        self.prefer_local_model = False
+        self.data_dir = None  # 由测试注入 tmp_path
+        for k, v in overrides.items():
+            setattr(self, k, v)
+
+
+class TestApiFirstRouting:
+    """v5.7 路由翻转：API 优先，本地兜底。"""
+
+    def _router(self, tmp_path, **overrides):
+        from apex_web.core.cockpit import AIRouter
+        cfg = _FakeApiConfig(**overrides)
+        cfg.data_dir = tmp_path
+        return AIRouter(config=cfg)
+
+    def test_api_first_when_key_present(self, tmp_path):
+        router = self._router(tmp_path)
+        decision = router.decide(3, task_type="judge")
+        assert decision.provider == "api"
+        # deepseek 预设 strong 槽（不能再是已停用的 deepseek-chat/reasoner）
+        assert decision.model == "deepseek-v4-flash"
+
+    def test_fast_slot_for_enrich_tasks(self, tmp_path):
+        router = self._router(tmp_path, api_provider="zhipu")
+        strong = router.decide(3, task_type="judge")
+        fast = router.decide(3, task_type="enrich")
+        assert strong.model == "glm-4.7-flash"
+        assert fast.model == "glm-4.7-flash"
+        # 显式 fast 模型优先于预设
+        router2 = self._router(tmp_path, api_provider="zhipu", api_model_fast="my-fast")
+        assert router2.decide(3, task_type="enrich").model == "my-fast"
+        assert router2.decide(3, task_type="judge").model == "glm-4.7-flash"
+
+    def test_no_key_falls_back_local(self, tmp_path, monkeypatch):
+        router = self._router(tmp_path, api_key="")
+        monkeypatch.setattr(router, "_ollama_alive", lambda: False)
+        decision = router.decide(3, task_type="chat")
+        assert decision.provider == "none"
+
+    def test_budget_exceeded_falls_back_local(self, tmp_path, monkeypatch):
+        router = self._router(tmp_path, api_monthly_budget=1.0)
+        monkeypatch.setattr(router, "api_cost_report", lambda: {"cost_cny": 5.0})
+        monkeypatch.setattr(router, "_ollama_alive", lambda: True)
+        monkeypatch.setattr(router, "_has_model", lambda m: True)
+        monkeypatch.setattr(router, "_resolve_local_model", lambda m: m)
+        decision = router.decide(3, task_type="judge")
+        assert decision.provider == "ollama"
+
+    def test_zero_budget_means_unlimited(self, tmp_path, monkeypatch):
+        router = self._router(tmp_path, api_monthly_budget=0)
+        monkeypatch.setattr(router, "api_cost_report", lambda: {"cost_cny": 99999.0})
+        assert router.decide(3).provider == "api"
+
+    def test_prefer_local_mode_keeps_local_first(self, tmp_path, monkeypatch):
+        router = self._router(tmp_path, prefer_local_model=True)
+        monkeypatch.setattr(router, "_ollama_alive", lambda: True)
+        monkeypatch.setattr(router, "_has_model", lambda m: True)
+        monkeypatch.setattr(router, "_resolve_local_model", lambda m: m)
+        decision = router.decide(3, task_type="judge")
+        assert decision.provider == "ollama"
+
+    def test_prefer_local_offline_overflows_to_api(self, tmp_path, monkeypatch):
+        router = self._router(tmp_path, prefer_local_model=True)
+        monkeypatch.setattr(router, "_ollama_alive", lambda: False)
+        decision = router.decide(3, task_type="judge")
+        assert decision.provider == "api"
+
+    def test_custom_provider_requires_base_url(self, tmp_path):
+        router = self._router(tmp_path, api_provider="custom", api_model="m")
+        assert router.api_ready is False  # 无 base_url
+        router2 = self._router(tmp_path, api_provider="custom",
+                               api_model="m", api_base_url="https://x.example/v1")
+        assert router2.api_ready is True
+
+    def test_vision_follows_main_provider(self, tmp_path):
+        router = self._router(tmp_path, api_provider="zhipu")
+        assert router.vision_ready is True
+        assert router.vision_model == "glm-4v-flash"
+        # deepseek 无视觉预设 → 未配置视觉时不可用
+        router2 = self._router(tmp_path)
+        assert router2.vision_ready is False
+
+    def test_vision_independent_provider(self, tmp_path):
+        router = self._router(tmp_path, vision_provider="zhipu", vision_api_key="vk-1")
+        assert router.vision_ready is True
+        assert router.vision_base_url.startswith("https://open.bigmodel.cn")
+
+    def test_cost_recording_split_rates(self, tmp_path):
+        router = self._router(tmp_path)
+        router._record_api_cost({"prompt_tokens": 1_000_000, "completion_tokens": 500_000})
+        report = router.api_cost_report()
+        # deepseek：1.0 元/M 输入 + 2.0 元/M 输出 → 1.0 + 1.0 = 2.0 元
+        assert abs(report["cost_cny"] - 2.0) < 1e-6
+        assert report["total_tokens"] == 1_500_000
+
+
 class TestDashboardLogic:
     """测试 dashboard 核心逻辑。"""
 

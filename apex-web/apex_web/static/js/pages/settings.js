@@ -53,41 +53,121 @@ function render_settings() {
         </div>
       </div>
 
-      <!-- AI Models（服务器设置，仅管理员）-->
+      <!-- AI 引擎（服务器设置，仅管理员）-->
       <div class="card card-enter admin-only" style="margin-bottom:1.25rem;${isAdmin() ? '' : 'display:none'}">
-        <div class="section-title">🤖 AI 模型（服务器设置）</div>
-        <p style="font-size:.72rem;color:var(--text-muted);margin-bottom:.75rem">AI 推理全部在服务器本地运行，无需任何 API Key。此设置影响所有用户。</p>
-        <div>
-          <label style="font-size:.72rem;color:var(--text-dim)">主力模型</label>
-          <select id="s-ollama-model" class="mt-2" style="width:100%">
-            <option value="qwen3:30b-a3b">qwen3:30b-a3b（推荐 · 快且强）</option>
-            <option value="deepseek-r1:14b">deepseek-r1:14b（深度推理）</option>
-            <option value="qwen3:14b">qwen3:14b</option>
-            <option value="deepseek-r1:8b">deepseek-r1:8b</option>
-            <option value="gemma2:9b">gemma2:9b</option>
-          </select>
+        <div class="section-title">🤖 AI 引擎（服务器设置）</div>
+        <p style="font-size:.72rem;color:var(--text-muted);margin-bottom:.75rem">
+          默认走外部 API（质量高、支持多人并发，一个班每月约几十元）；未填 Key 或断网时自动降级到服务器本地 Ollama。此设置影响所有用户。
+        </p>
+        <div class="grid grid-2" style="gap:1rem">
+          <div>
+            <label style="font-size:.72rem;color:var(--text-dim)">API 供应商</label>
+            <select id="s-api-provider" class="mt-2" style="width:100%" onchange="onProviderChange()"></select>
+            <p id="s-provider-hint" style="font-size:.62rem;color:var(--text-muted);margin-top:.35rem"></p>
+          </div>
+          <div>
+            <label style="font-size:.72rem;color:var(--text-dim)">API Key</label>
+            <input id="s-api-key" type="password" class="mt-2" style="width:100%" placeholder="未设置" autocomplete="off">
+            <p style="font-size:.62rem;color:var(--text-muted);margin-top:.35rem">留空 = 不修改；填「clear」= 清除。加密存储，不进配置明文。</p>
+          </div>
+          <div id="s-base-url-row" style="display:none">
+            <label style="font-size:.72rem;color:var(--text-dim)">Base URL（OpenAI 兼容）</label>
+            <input id="s-api-base-url" type="text" class="mt-2" style="width:100%" placeholder="https://…/v1">
+          </div>
+          <div>
+            <label style="font-size:.72rem;color:var(--text-dim)">主模型（批改/判题/对话）</label>
+            <input id="s-api-model" type="text" class="mt-2" style="width:100%" placeholder="留空用预设">
+          </div>
+          <div>
+            <label style="font-size:.72rem;color:var(--text-dim)">轻量模型（讲解/导入，可免费档）</label>
+            <input id="s-api-model-fast" type="text" class="mt-2" style="width:100%" placeholder="留空同主模型">
+          </div>
+          <div>
+            <label style="font-size:.72rem;color:var(--text-dim)">月预算上限（元，超限自动回本地）</label>
+            <input id="s-api-budget" type="number" min="0" class="mt-2" style="width:100%" value="200">
+          </div>
+        </div>
+        <div style="margin-top:.9rem;padding-top:.9rem;border-top:1px dashed var(--border)">
+          <div style="font-size:.72rem;color:var(--text-dim);margin-bottom:.5rem">📷 视觉模型（拍照录题 / 扫描件识别，选配）</div>
+          <div class="grid grid-2" style="gap:1rem">
+            <div>
+              <label style="font-size:.68rem;color:var(--text-dim)">视觉供应商（留空跟随主供应商）</label>
+              <select id="s-vision-provider" class="mt-2" style="width:100%">
+                <option value="">跟随主供应商</option>
+              </select>
+            </div>
+            <div>
+              <label style="font-size:.68rem;color:var(--text-dim)">视觉 Key（留空共用主 Key）</label>
+              <input id="s-vision-key" type="password" class="mt-2" style="width:100%" placeholder="未设置" autocomplete="off">
+            </div>
+            <div>
+              <label style="font-size:.68rem;color:var(--text-dim)">视觉模型（留空用预设，如 glm-4v-flash 免费）</label>
+              <input id="s-vision-model" type="text" class="mt-2" style="width:100%" placeholder="留空用预设">
+            </div>
+          </div>
+        </div>
+        <div style="margin-top:.9rem;padding-top:.9rem;border-top:1px dashed var(--border)">
+          <div class="grid grid-2" style="gap:1rem">
+            <div>
+              <label style="font-size:.72rem;color:var(--text-dim)">本地兜底模型（Ollama）</label>
+              <select id="s-ollama-model" class="mt-2" style="width:100%">
+                <option value="qwen2.5-math:7b">qwen2.5-math:7b（数学专精 · 轻量）</option>
+                <option value="qwen3:30b-a3b">qwen3:30b-a3b（24G 显存）</option>
+                <option value="qwen3:14b">qwen3:14b</option>
+                <option value="deepseek-r1:8b">deepseek-r1:8b</option>
+                <option value="gemma2:9b">gemma2:9b</option>
+              </select>
+            </div>
+            <div style="display:flex;align-items:flex-end;padding-bottom:.35rem">
+              <label style="font-size:.72rem;color:var(--text-dim);display:flex;align-items:center;gap:.5rem;cursor:pointer">
+                <input id="s-prefer-local" type="checkbox" style="width:auto">
+                纯本地优先（省 token / 数据不出门）
+              </label>
+            </div>
+          </div>
+        </div>
+        <div style="margin-top:.9rem;display:flex;gap:.6rem;align-items:center;flex-wrap:wrap">
+          <button class="btn btn-ghost btn-sm" onclick="testAiConnection()">🔌 测试 API 连接</button>
+          <span id="s-ai-test-result" style="font-size:.7rem;color:var(--text-muted)"></span>
         </div>
       </div>
 
-      <!-- Model Status（仅管理员）-->
+      <!-- 引擎状态（仅管理员）-->
       <div class="card card-enter admin-only" style="margin-bottom:1.25rem;${isAdmin() ? '' : 'display:none'}">
         <div class="section-title">📡 引擎状态</div>
         <div id="s-model-status" style="font-size:.78rem;color:var(--text-dim);line-height:2">
           <div class="flex items-center justify-between">
-            <span>Ollama 推理引擎</span>
-            <span id="s-ollama-status" style="color:var(--text-muted)">加载中…</span>
+            <span>当前主引擎</span>
+            <span id="s-engine-status" style="color:var(--text-muted)">加载中…</span>
           </div>
           <div class="flex items-center justify-between">
-            <span>主力模型</span>
-            <span id="s-workhorse-status" style="color:var(--text-muted)">—</span>
+            <span>批改/判题/对话</span>
+            <span id="s-slot-strong" style="color:var(--text-muted)">—</span>
           </div>
           <div class="flex items-center justify-between">
-            <span>缓存命中率</span>
-            <span id="s-cache-hit" style="color:var(--text-muted)">—</span>
+            <span>讲解/导入</span>
+            <span id="s-slot-fast" style="color:var(--text-muted)">—</span>
           </div>
           <div class="flex items-center justify-between">
-            <span>平均延迟</span>
-            <span id="s-latency" style="color:var(--text-muted)">—</span>
+            <span>视觉（拍照/OCR）</span>
+            <span id="s-slot-vision" style="color:var(--text-muted)">—</span>
+          </div>
+          <div class="flex items-center justify-between">
+            <span>本地 Ollama 兜底</span>
+            <span id="s-ollama-status" style="color:var(--text-muted)">—</span>
+          </div>
+          <div class="flex items-center justify-between">
+            <span>缓存命中率 / 平均延迟</span>
+            <span><span id="s-cache-hit" style="color:var(--text-muted)">—</span> · <span id="s-latency" style="color:var(--text-muted)">—</span></span>
+          </div>
+          <div style="margin-top:.5rem">
+            <div class="flex items-center justify-between" style="margin-bottom:.3rem">
+              <span>本月 API 用量</span>
+              <span id="s-api-cost-text" style="color:var(--text-muted)">—</span>
+            </div>
+            <div style="height:6px;border-radius:3px;background:var(--bg-soft,rgba(128,128,128,.15));overflow:hidden">
+              <div id="s-api-cost-bar" style="height:100%;width:0%;border-radius:3px;background:linear-gradient(90deg,var(--blue),var(--violet));transition:width .4s"></div>
+            </div>
           </div>
         </div>
       </div>
@@ -139,12 +219,16 @@ async function load_settings() {
   }
   S.settings = s;
 
-  // 顶栏徽章常驻，任何页面都更新
+  // 顶栏徽章常驻，任何页面都更新：API 就绪或本地就绪都算"引擎就绪"
   const ollamaBadge = $('badge-ollama');
+  const apiReady = !!(s.api && s.api.ready);
   if (ollamaBadge) {
     ollamaBadge.style.display = 'block';
-    if (s.ollama_available && s.workhorse_ready) {
-      ollamaBadge.textContent = '🟢 AI 引擎就绪';
+    if (apiReady) {
+      ollamaBadge.textContent = '🟢 AI 引擎就绪（API）';
+      ollamaBadge.style.opacity = '1';
+    } else if (s.ollama_available && s.workhorse_ready) {
+      ollamaBadge.textContent = '🟢 AI 引擎就绪（本地）';
       ollamaBadge.style.opacity = '1';
     } else if (s.ollama_available) {
       ollamaBadge.textContent = '🟡 模型未就绪';
@@ -163,36 +247,104 @@ async function load_settings() {
   // 应用主题
   applyTheme(s.theme || 'dark');
   const modelSel = $('s-ollama-model');
-  const curModel = s.ollama_model || 'qwen3:30b-a3b';
-  // 配置里的模型不在预置选项中时动态补一项，避免下拉显示空白
-  if (![...modelSel.options].some(o => o.value === curModel)) {
-    const opt = document.createElement('option');
-    opt.value = curModel; opt.textContent = `${curModel}（当前配置）`;
-    modelSel.appendChild(opt);
+  if (modelSel) {
+    const curModel = s.ollama_model || 'qwen2.5-math:7b';
+    // 配置里的模型不在预置选项中时动态补一项，避免下拉显示空白
+    if (![...modelSel.options].some(o => o.value === curModel)) {
+      const opt = document.createElement('option');
+      opt.value = curModel; opt.textContent = `${curModel}（当前配置）`;
+      modelSel.appendChild(opt);
+    }
+    modelSel.value = curModel;
   }
-  modelSel.value = curModel;
 
-  // 模型状态
+  // ---- AI 引擎配置（仅管理员，后端只对 admin 返回 ai_config）----
+  const ac = s.ai_config;
+  if (ac && $('s-api-provider')) {
+    const provSel = $('s-api-provider');
+    provSel.innerHTML = (ac.providers || []).map(p =>
+      `<option value="${p.id}">${esc(p.name)}</option>`).join('');
+    provSel.value = ac.api_provider || 'deepseek';
+    S._providerHints = Object.fromEntries((ac.providers || []).map(p => [p.id, p.hint || '']));
+    const visSel = $('s-vision-provider');
+    visSel.innerHTML = '<option value="">跟随主供应商</option>' + (ac.providers || [])
+      .filter(p => p.id !== 'custom')
+      .map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('');
+    visSel.value = ac.vision_provider || '';
+    $('s-api-key').placeholder = ac.api_key_masked || '未设置';
+    $('s-api-key').value = '';
+    $('s-vision-key').placeholder = ac.vision_api_key_masked || '未设置';
+    $('s-vision-key').value = '';
+    $('s-api-base-url').value = ac.api_base_url || '';
+    $('s-api-model').value = ac.api_model || '';
+    $('s-api-model-fast').value = ac.api_model_fast || '';
+    $('s-vision-model').value = ac.vision_model || '';
+    $('s-api-budget').value = ac.api_monthly_budget != null ? ac.api_monthly_budget : 200;
+    $('s-prefer-local').checked = !!ac.prefer_local_model;
+    onProviderChange();
+  }
+
+  // ---- 引擎状态 ----
+  if ($('s-engine-status')) {
+    $('s-engine-status').innerHTML = apiReady
+      ? `<span style="color:var(--emerald)">☁️ ${esc(s.engine || '外部 API')}</span>`
+      : `<span style="color:${s.ollama_available ? 'var(--emerald)' : 'var(--rose)'}">${esc(s.engine || '—')}</span>`;
+    const routing = s.routing || {};
+    $('s-slot-strong').textContent = routing['批改/判题/对话（strong）'] || '—';
+    $('s-slot-fast').textContent = routing['富化/导入（fast）'] || '—';
+    $('s-slot-vision').textContent = routing['视觉（拍照/OCR）'] || '未配置';
+  }
   const oStatus = $('s-ollama-status');
-  if (s.ollama_available) {
-    oStatus.innerHTML = `<span style="color:var(--emerald)">✅ 已连接</span> <span style="color:var(--text-muted);font-size:.7rem">(${(s.ollama_models || []).join(', ') || '无模型'})</span>`;
-  } else {
-    oStatus.innerHTML = `<span style="color:var(--rose)">❌ 未检测到</span>`;
-  }
-
-  const wStatus = $('s-workhorse-status');
-  if (wStatus) {
-    wStatus.innerHTML = s.workhorse_ready
-      ? `<span style="color:var(--emerald)">✅ ${esc(s.workhorse_model || '')}</span>`
-      : `<span style="color:var(--amber)">⚠️ ${esc(s.workhorse_model || '')} 未安装</span>`;
+  if (oStatus) {
+    oStatus.innerHTML = s.ollama_available
+      ? `<span style="color:var(--emerald)">✅ ${esc(s.workhorse_model || '')}${s.workhorse_ready ? '' : '（未拉取）'}</span>`
+      : `<span style="color:var(--text-muted)">未运行（走 API 时无需）</span>`;
   }
 
   const cache = s.cache || {};
-  $('s-cache-hit').textContent = cache.hit_rate ? `${cache.hit_rate}%` : '—';
+  if ($('s-cache-hit')) $('s-cache-hit').textContent = cache.hit_rate ? `${cache.hit_rate}%` : '—';
 
   const load = s.load || {};
   const overall = load.overall || {};
-  $('s-latency').textContent = overall.count ? `${overall.avg_ms}ms` : '—';
+  if ($('s-latency')) $('s-latency').textContent = overall.count ? `${overall.avg_ms}ms` : '—';
+
+  // 本月 API 用量条
+  const cost = (s.api || {}).cost || {};
+  if ($('s-api-cost-text')) {
+    const spent = Number(cost.cost_cny || 0);
+    const budget = Number(cost.budget_cny || 0);
+    const tokens = Number(cost.total_tokens || 0);
+    $('s-api-cost-text').textContent =
+      `¥${spent.toFixed(2)} / ¥${budget.toFixed(0)} · ${(tokens / 1e6).toFixed(2)}M tokens · ${cost.calls || 0} 次`;
+    const pct = budget > 0 ? Math.min(100, spent / budget * 100) : 0;
+    const bar = $('s-api-cost-bar');
+    bar.style.width = pct + '%';
+    if (pct >= 90) bar.style.background = 'var(--rose)';
+  }
+}
+
+function onProviderChange() {
+  const provider = $('s-api-provider') ? $('s-api-provider').value : 'deepseek';
+  const hints = S._providerHints || {};
+  if ($('s-provider-hint')) $('s-provider-hint').textContent = hints[provider] || '';
+  if ($('s-base-url-row')) {
+    $('s-base-url-row').style.display = (provider === 'custom' || provider === 'siliconflow') ? '' : 'none';
+  }
+}
+
+async function testAiConnection() {
+  const el = $('s-ai-test-result');
+  el.textContent = '⏳ 连接中…';
+  try {
+    const r = await api('/settings/ai-test', { method: 'POST' });
+    el.textContent = r.ok
+      ? `✅ ${r.provider} · ${r.model} · ${r.latency_ms}ms`
+      : `❌ ${r.error || '连接失败'}`;
+    el.style.color = r.ok ? 'var(--emerald)' : 'var(--rose)';
+  } catch (e) {
+    el.textContent = '❌ ' + e.message;
+    el.style.color = 'var(--rose)';
+  }
 }
 
 async function saveSettings() {
@@ -201,34 +353,32 @@ async function saveSettings() {
 
   const payload = { daily_xp_goal: xp, theme: theme };
   if ($('s-gaokao-year')) payload.gaokao_year = parseInt($('s-gaokao-year').value) || 0;
-  // AI 模型是服务器级设置，只有管理员会提交
-  if (isAdmin() && $('s-ollama-model')) payload.ollama_model = $('s-ollama-model').value;
+  // AI 引擎是服务器级设置，只有管理员会提交
+  if (isAdmin() && $('s-api-provider')) {
+    payload.ollama_model = $('s-ollama-model').value;
+    payload.api_provider = $('s-api-provider').value;
+    payload.api_base_url = $('s-api-base-url').value.trim();
+    payload.api_model = $('s-api-model').value.trim();
+    payload.api_model_fast = $('s-api-model-fast').value.trim();
+    payload.api_monthly_budget = parseFloat($('s-api-budget').value) || 0;
+    payload.prefer_local_model = $('s-prefer-local').checked;
+    payload.vision_provider = $('s-vision-provider').value;
+    payload.vision_model = $('s-vision-model').value.trim();
+    // Key：留空 = 不修改；「clear」= 清除
+    const key = $('s-api-key').value.trim();
+    if (key) payload.api_key = key.toLowerCase() === 'clear' ? '' : key;
+    const vkey = $('s-vision-key').value.trim();
+    if (vkey) payload.vision_api_key = vkey.toLowerCase() === 'clear' ? '' : vkey;
+  }
 
   try {
-    await api('/settings/', { method: 'POST', body: JSON.stringify(payload) });
+    const res = await api('/settings/', { method: 'POST', body: JSON.stringify(payload) });
     applyTheme(theme);
-    showToast('设置已保存 ✓');
+    if (res.ok) showToast('设置已保存 ✓');
+    else showToast((res.errors || ['保存失败']).join('；'), 'error');
     load_settings();
   } catch (e) {
     showToast('保存失败：' + e.message, 'error');
-  }
-}
-
-async function resetSettings() {
-  if (!confirm('确定要重置所有设置为默认值吗？')) return;
-  try {
-    await api('/settings/', {
-      method: 'POST',
-      body: JSON.stringify({
-        daily_xp_goal: 100,
-        theme: 'dark',
-        ollama_model: 'qwen3:30b-a3b',
-      }),
-    });
-    showToast('已重置为默认值');
-    load_settings();
-  } catch (e) {
-    showToast('重置失败：' + e.message, 'error');
   }
 }
 

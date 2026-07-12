@@ -291,18 +291,35 @@ class AIRouter:
     LOCAL_R1 = "deepseek-r1:8b"
     LOCAL_GEMMA = "gemma2:9b"
 
-    # API 默认地址（OpenAI 兼容格式）
+    # 供应商预设（全部 OpenAI 兼容格式，一套客户端通吃）。
+    # custom 供应商无预设：base_url 与模型名必须显式配置。
     _API_DEFAULT_BASE_URLS = {
         "deepseek": "https://api.deepseek.com/v1",
-        "openai": "https://api.openai.com/v1",
-        "claude": "https://api.anthropic.com/v1",
+        "zhipu": "https://open.bigmodel.cn/api/paas/v4",
+        "dashscope": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+        "siliconflow": "https://api.siliconflow.cn/v1",
     }
-    # 粗略成本：元 / 千 token（总 token），用于月度预算管控。实际计费以账单为准。
-    _API_COST_PER_1K = {
-        "deepseek": 0.003,
-        "openai": 0.030,
-        "claude": 0.030,
+    # 三槽位默认模型（2026-07 口径）：
+    #   strong = 批改/判题/对话/出题入库（质量敏感）
+    #   fast   = 错因富化/导入增强（token 大户，能免费就免费）
+    #   vision = 拍照录题/扫描件 OCR
+    # 注意：deepseek-chat/deepseek-reasoner 2026-07-24 停用，禁止再作默认值。
+    _API_PRESET_MODELS: dict[str, dict[str, str]] = {
+        "deepseek": {"strong": "deepseek-v4-flash", "fast": "deepseek-v4-flash", "vision": ""},
+        "zhipu": {"strong": "glm-4.7-flash", "fast": "glm-4.7-flash", "vision": "glm-4v-flash"},
+        "dashscope": {"strong": "qwen-plus", "fast": "qwen-flash", "vision": "qwen-vl-plus"},
+        "siliconflow": {"strong": "", "fast": "", "vision": ""},
     }
+    # 粗略成本：元 / 百万 token（输入, 输出），用于月度预算管控。实际计费以账单为准。
+    _API_PRICES_PER_M: dict[str, tuple[float, float]] = {
+        "deepseek": (1.0, 2.0),
+        "zhipu": (0.0, 0.0),       # GLM-4.7-Flash 免费档
+        "dashscope": (0.8, 4.8),
+        "siliconflow": (2.0, 4.0),
+        "custom": (2.0, 4.0),
+    }
+    # fast 槽任务：token 量大、单次价值低，优先便宜/免费模型。
+    _FAST_SLOT_TASKS = frozenset({"enrich", "doc"})
 
     PROBLEM_SYSTEM = (
         "你是高考数学命题专家。只输出一道题目本身，不要给出答案或解题过程。"
@@ -357,56 +374,114 @@ class AIRouter:
 
     @property
     def api_key(self) -> str:
-        # 新字段优先；未设置时回退旧版 deepseek_api_key，方便存量用户无感迁移。
-        key = getattr(self.config, "api_key", "") or ""
-        if not key:
-            key = getattr(self.config, "deepseek_api_key", "") or ""
-        return key
+        return getattr(self.config, "api_key", "") or ""
 
     @property
     def api_base_url(self) -> str:
         url = getattr(self.config, "api_base_url", "") or ""
         if url:
             return url
-        # 再次尝试旧版 deepseek_base_url
-        url = getattr(self.config, "deepseek_base_url", "") or ""
-        if url:
-            return url
         return self._API_DEFAULT_BASE_URLS.get(self.api_provider, "")
+
+    def api_model_for(self, slot: str) -> str:
+        """解析槽位对应的模型名：显式配置 > 供应商预设 > strong 槽回落。"""
+        provider = self.api_provider
+        preset = self._API_PRESET_MODELS.get(provider, {})
+        if slot == "fast":
+            return (getattr(self.config, "api_model_fast", "") or ""
+                    ) or preset.get("fast", "") or self.api_model_for("strong")
+        # strong（默认槽）
+        return (getattr(self.config, "api_model", "") or "") or preset.get("strong", "")
 
     @property
     def api_model(self) -> str:
-        model = getattr(self.config, "api_model", "") or ""
-        if model:
-            return model
-        # 回退旧版 deepseek_model
-        return getattr(self.config, "deepseek_model", "") or ""
+        return self.api_model_for("strong")
 
     @property
     def api_ready(self) -> bool:
-        return self.api_enabled and bool(self.api_key) and bool(self.api_model)
+        return (self.api_enabled and bool(self.api_key)
+                and bool(self.api_model) and bool(self.api_base_url))
+
+    # ---- 视觉模型（拍照录题 / 扫描件 OCR）----
+
+    @property
+    def vision_provider(self) -> str:
+        return (getattr(self.config, "vision_provider", "") or "") or self.api_provider
+
+    @property
+    def vision_api_key(self) -> str:
+        return (getattr(self.config, "vision_api_key", "") or "") or self.api_key
+
+    @property
+    def vision_base_url(self) -> str:
+        provider = self.vision_provider
+        if provider == self.api_provider and (getattr(self.config, "api_base_url", "") or ""):
+            return self.api_base_url
+        return self._API_DEFAULT_BASE_URLS.get(provider, "")
+
+    @property
+    def vision_model(self) -> str:
+        model = getattr(self.config, "vision_model", "") or ""
+        if model:
+            return model
+        return self._API_PRESET_MODELS.get(self.vision_provider, {}).get("vision", "")
+
+    @property
+    def vision_ready(self) -> bool:
+        return (self.api_enabled and bool(self.vision_api_key)
+                and bool(self.vision_model) and bool(self.vision_base_url))
 
     # ---------- 路由决策 ----------
 
     def decide(self, difficulty: int, message: str | None = None,
                task_type: str = "general") -> RouteDecision:
-        """路由决策：本地 Ollama 优先；排队溢出或本地离线时切外部 API。"""
+        """路由决策（v5.7：API 优先）。
+
+        默认：配置了 Key 即走外部 API（strong/fast 按任务分槽），本地
+        Ollama 只做断网/超预算/调用失败的兜底——批改质量、并发和首字延迟
+        全面优于本地开源模型，成本由月度预算守卫封顶。
+
+        ``prefer_local_model=True`` 时回到 v5.6 语义：本地优先，仅排队
+        溢出或 Ollama 离线才切 API（适合想省 token 或数据不出门的部署）。
+        """
         fallback_ctx = {
             "difficulty": difficulty,
             "message": message,
             "task_type": task_type,
         }
+        slot = "fast" if task_type in self._FAST_SLOT_TASKS else "strong"
+        prefer_local = bool(getattr(self.config, "prefer_local_model", False))
 
-        # API 溢出 / 离线兜底
-        if self.api_ready:
+        if self.api_ready and self._budget_exceeded():
+            _logger.warning("API 月预算已用尽，本月剩余请求回落本地 Ollama")
+
+        api_ok = self.api_ready and not self._budget_exceeded()
+
+        if api_ok and not prefer_local:
+            return RouteDecision(
+                "api", self.api_model_for(slot),
+                f"API 主引擎（{self.api_provider} · {slot} 槽）",
+                fallback_context=fallback_ctx,
+            )
+
+        if api_ok and prefer_local:
+            # 本地优先模式：排队溢出 / 离线才溢出到 API
             overflow = self._guard.queue_depth > getattr(
                 self.config, "api_overflow_threshold", 2)
             if overflow or not self._ollama_alive():
-                model = self.api_model
                 reason = "本地排队溢出，转 API" if overflow else "本地 Ollama 离线，转 API"
-                return RouteDecision("api", model, reason, fallback_context=fallback_ctx)
+                return RouteDecision("api", self.api_model_for(slot), reason,
+                                     fallback_context=fallback_ctx)
 
         return self._decide_local(difficulty, message, task_type, fallback_ctx)
+
+    def _budget_exceeded(self) -> bool:
+        """当月 API 花费是否已达预算上限（0 预算 = 不设限）。"""
+        budget = float(getattr(self.config, "api_monthly_budget", 0) or 0)
+        if budget <= 0:
+            return False
+        report = self.api_cost_report()
+        return float(report.get("cost_cny", 0.0)) >= budget
 
     def _decide_local(self, difficulty: int, message: str | None,
                       task_type: str, fallback_ctx: dict[str, Any] | None = None) -> RouteDecision:
@@ -463,8 +538,8 @@ class AIRouter:
 
         return RouteDecision(
             "none", "",
-            "本地 Ollama 服务不可用。请在服务器上启动 Ollama"
-            "（systemctl start ollama）并确认主力模型已拉取。",
+            "AI 引擎不可用：外部 API 未配置（设置页填入 API Key 即可启用），"
+            "本地 Ollama 也未运行（systemctl start ollama 并拉取主力模型）。",
             fallback_ctx,
         )
 
@@ -776,7 +851,7 @@ class AIRouter:
                 f"{base_url}/chat/completions",
                 json=payload,
                 headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
-                timeout=timeout or 120,
+                timeout=timeout or getattr(self.config, "api_timeout", 120),
                 trust_env=False,
             )
             resp.raise_for_status()
@@ -829,7 +904,7 @@ class AIRouter:
                 f"{base_url}/chat/completions",
                 json=payload,
                 headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
-                timeout=timeout or 120,
+                timeout=timeout or getattr(self.config, "api_timeout", 120),
                 trust_env=False,
             ) as resp:
                 resp.raise_for_status()
@@ -901,6 +976,58 @@ class AIRouter:
         finally:
             self._guard.release(model)
 
+    def complete_vision(self, image_b64: str, prompt: str, *,
+                        system: str = "", mime: str = "image/jpeg",
+                        temperature: float = 0.1, timeout: int | None = None) -> str:
+        """视觉模型补全：传入 base64 图片 + 指令，返回文本。
+
+        走 vision 槽（可独立配置供应商/Key/模型，默认跟随主 API）。
+        OpenAI 兼容 content-parts 格式，智谱/百炼/DeepSeek 均适用。
+        """
+        if not self.vision_ready:
+            raise RuntimeError("视觉模型未配置：请在设置页配置视觉供应商/模型（智谱 GLM-4V-Flash 免费）")
+        messages: list[dict[str, Any]] = []
+        if system:
+            messages.append({"role": "system", "content": system})
+        messages.append({
+            "role": "user",
+            "content": [
+                {"type": "image_url",
+                 "image_url": {"url": f"data:{mime};base64,{image_b64}"}},
+                {"type": "text", "text": prompt},
+            ],
+        })
+        payload = {
+            "model": self.vision_model,
+            "messages": messages,
+            "temperature": temperature,
+            "stream": False,
+        }
+        try:
+            resp = httpx.post(
+                f"{self.vision_base_url.rstrip('/')}/chat/completions",
+                json=payload,
+                headers={"Authorization": f"Bearer {self.vision_api_key}",
+                         "Content-Type": "application/json"},
+                timeout=timeout or getattr(self.config, "api_timeout", 120),
+                trust_env=False,
+            )
+            resp.raise_for_status()
+            data = resp.json()
+        except httpx.HTTPStatusError as exc:
+            raise RuntimeError(
+                f"视觉 API 返回错误 {exc.response.status_code}：{exc.response.text[:200]}"
+            ) from exc
+        except httpx.TimeoutException as exc:
+            raise RuntimeError("视觉 API 请求超时") from exc
+        except httpx.RequestError as exc:
+            raise RuntimeError(f"视觉 API 请求失败：{exc}") from exc
+        usage = data.get("usage") or {}
+        if usage:
+            self._record_api_cost(usage)
+        choice = (data.get("choices") or [{}])[0]
+        return (choice.get("message") or {}).get("content") or ""
+
     # ---------- API 成本追踪 ----------
 
     def _api_cost_file(self) -> Path:
@@ -930,8 +1057,9 @@ class AIRouter:
         prompt_tokens = int(usage.get("prompt_tokens") or 0)
         completion_tokens = int(usage.get("completion_tokens") or 0)
         total_tokens = prompt_tokens + completion_tokens
-        rate = self._API_COST_PER_1K.get(self.api_provider, 0.0)
-        cost = total_tokens / 1000.0 * rate
+        rate_in, rate_out = self._API_PRICES_PER_M.get(
+            self.api_provider, self._API_PRICES_PER_M["custom"])
+        cost = prompt_tokens / 1e6 * rate_in + completion_tokens / 1e6 * rate_out
 
         month = datetime.now().strftime("%Y-%m")
         with self._cost_lock:
@@ -1072,38 +1200,48 @@ class AIRouter:
         models = self._installed_models() if alive else []
         workhorse = self.workhorse_model
 
+        strong_decision = self.decide(3, task_type="general")
+        fast_decision = self.decide(3, task_type="enrich")
+        prefer_local = bool(getattr(self.config, "prefer_local_model", False))
+        if strong_decision.provider == "api":
+            engine = f"外部 API（{self.api_provider}）"
+        elif strong_decision.provider == "ollama":
+            engine = "本地 Ollama" + ("（本地优先模式）" if prefer_local else "（API 未配置，兜底中）")
+        else:
+            engine = "不可用"
+
         return {
+            "engine": engine,
+            "prefer_local": prefer_local,
             "ollama_available": alive,
             "ollama_models": models,
             "workhorse_model": workhorse,
             "workhorse_ready": self._has_model(workhorse),
-            "reasoning_model": self.LOCAL_R1,
-            "reasoning_ready": self._has_model(self.LOCAL_R1),
             "routing": {
-                "基础/中等(1-3)": self.decide(3, task_type="general").model or self.decide(3, task_type="general").reason,
-                "压轴/竞赛(4-5)": self.decide(5, task_type="general").model or self.decide(5, task_type="general").reason,
+                "批改/判题/对话（strong）": strong_decision.model or strong_decision.reason,
+                "富化/导入（fast）": fast_decision.model or fast_decision.reason,
+                "视觉（拍照/OCR）": self.vision_model if self.vision_ready else "未配置",
             },
-            # v5.2 新增：缓存统计
             "cache": self._cache.stats,
-            # v5.2 新增：负载监控
             "load": {
                 "overall": self._monitor.get_latency(),
                 "ollama": self._monitor.get_latency(provider="ollama"),
                 "api": self._monitor.get_latency(provider="api"),
             },
-            # API 混合方案状态
             "api": {
                 "enabled": self.api_enabled,
                 "ready": self.api_ready,
                 "provider": self.api_provider,
-                "model": self.api_model if self.api_ready else "",
+                "base_url": self.api_base_url,
+                "model": self.api_model,
+                "model_fast": self.api_model_for("fast"),
+                "vision_ready": self.vision_ready,
+                "vision_model": self.vision_model,
+                "key_set": bool(self.api_key),
+                "budget_exceeded": self._budget_exceeded(),
                 "queue_depth": self._guard.queue_depth,
                 "cost": self.api_cost_report(),
             },
-            "memory_note": (
-                f"主力 {workhorse} 常驻显存（OLLAMA_KEEP_ALIVE=-1）；"
-                "降级模型按需加载，24GB 显存同一时刻驻留一个大模型，切换约 15-30s。"
-            ),
         }
 
     def warmup(self) -> bool:

@@ -23,9 +23,5 @@ class ConfigFieldNotHotUpdatableError(ConfigError):
     """尝试热更新一个不在白名单中的字段。"""
 
 
-class BudgetExceededError(ConfigError):
-    """API 预算超支（今日或本月）。"""
-
-
 class EnvironmentError_(ConfigError):
     """运行环境不完整（目录无法创建、权限不足等）。"""

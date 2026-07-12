@@ -16,8 +16,6 @@ def required_directories(config: AppConfig) -> list[Path]:
         config.backup_dir,
         config.export_dir,
         config.temp_dir,
-        config.review_dir,
-        config.mindmap_dir,
     ]
 
 

@@ -2,6 +2,11 @@
 
 定义应用全局配置 :class:`AppConfig`，所有字段都有合理默认值，
 做到「零配置即可运行」。路径字段默认放在用户目录 ``~/.apex`` 下。
+
+AI 引擎架构（v5.7）：外部 API 为默认主引擎（DeepSeek/智谱/百炼等 OpenAI
+兼容格式），本地 Ollama 作为离线兜底；``prefer_local_model=True`` 可切回
+本地优先。API Key 一律加密落盘（api_key.enc / vision_key.enc），不进
+config.json 明文。
 """
 
 from __future__ import annotations
@@ -11,49 +16,35 @@ from pathlib import Path
 from pydantic import BaseModel, Field, field_serializer, model_validator
 
 # 可热更新字段白名单：仅这些字段允许在运行时通过 update_config 修改。
-# 路径类、API Key 等涉及一致性/安全的字段不允许热更。
+# 路径类、API Key 等涉及一致性/安全的字段不允许热更（Key 走 set_api_key）。
 HOT_UPDATABLE_FIELDS: frozenset[str] = frozenset(
     {
-        "daily_api_budget",
-        "monthly_cost_limit",
-        "batch_generate_confirm",
-        "analysis_local_first",
-        "fsrs_target_retention",
         "fsrs_request_retention",
-        "gamify_enabled",
         "daily_xp_goal",
-        "streak_reminder",
-        "review_weekly_enabled",
-        "review_weekly_day",
-        "review_monthly_enabled",
-        "review_monthly_day",
-        "review_auto_generate",
-        "auto_backup_enabled",
-        "auto_backup_interval_hours",
-        "backup_keep_days",
-        "daily_scrape_enabled",
-        "daily_scrape_medium_high",
-        "daily_scrape_advanced",
-        "daily_scrape_olympiad",
         "ui_theme",
-        "ui_default_view",
         "show_reasoning",
-        # 本地 Ollama 配置：设置页可改并热更新（此前不在白名单 → 保存必抛错被吞）。
+        # 本地 Ollama 配置：设置页可改并热更新。
         "ollama_base_url",
         "ollama_model",
         "ollama_timeout",
         "prefer_local_model",
-        # API 混合方案：开关、模型、预算、溢出阈值可热更新。
+        # 外部 API：开关、供应商、模型、预算、溢出阈值可热更新。
         "api_enabled",
         "api_provider",
+        "api_base_url",
         "api_model",
+        "api_model_fast",
+        "api_timeout",
         "api_monthly_budget",
         "api_overflow_threshold",
+        # 视觉模型（Key 除外）。
+        "vision_provider",
+        "vision_model",
     }
 )
 
 # 打印/序列化时需要脱敏的敏感字段。
-SENSITIVE_FIELDS: frozenset[str] = frozenset({"deepseek_api_key", "api_key"})
+SENSITIVE_FIELDS: frozenset[str] = frozenset({"api_key", "vision_api_key"})
 
 _DEFAULT_DATA_DIR = Path.home() / ".apex"
 
@@ -76,75 +67,40 @@ class AppConfig(BaseModel):
     backup_dir: Path = Field(default_factory=lambda: _DEFAULT_DATA_DIR / "backups")
     export_dir: Path = Field(default_factory=lambda: _DEFAULT_DATA_DIR / "exports")
     temp_dir: Path = Field(default_factory=lambda: _DEFAULT_DATA_DIR / "tmp")
-    review_dir: Path = Field(default_factory=lambda: _DEFAULT_DATA_DIR / "reviews")
-    mindmap_dir: Path = Field(default_factory=lambda: _DEFAULT_DATA_DIR / "mindmaps")
 
-    # ---- DeepSeek API ----
-    deepseek_api_key: str = ""
-    deepseek_base_url: str = "https://api.deepseek.com/v1"
-    deepseek_model: str = "deepseek-reasoner"  # 强制 R1 深度思考模型
-    deepseek_timeout: int = Field(default=60, ge=1)
-    deepseek_max_retries: int = Field(default=3, ge=0)
-    deepseek_enable_thinking: bool = True  # 强制开启思维链
+    # ---- 外部 API（默认主引擎；未配 Key 时自动回落本地 Ollama）----
+    api_enabled: bool = True                 # 总开关：关闭则永不调用外部 API
+    api_provider: str = "deepseek"           # deepseek / zhipu / dashscope / siliconflow / custom
+    api_key: str = ""                        # API 密钥（加密落盘，不进 config.json）
+    api_base_url: str = ""                   # 留空用供应商预设；custom 供应商必填
+    api_model: str = ""                      # strong 槽：批改/判题/对话/出题；留空用供应商预设
+    api_model_fast: str = ""                 # fast 槽：错因富化/导入增强；留空回落 strong 槽
+    api_timeout: int = Field(default=120, ge=10)
+    api_monthly_budget: float = Field(default=200.0, ge=0)  # 月预算上限（元），超限自动回落本地
+    api_overflow_threshold: int = Field(default=2, ge=0)    # 仅本地优先模式：排队超 N 个溢出到 API
 
-    # ---- API 混合方案（可选外部 API 溢出）----
-    api_enabled: bool = False                # 默认关闭，用户可选开启
-    api_provider: str = "deepseek"           # deepseek / openai / claude
-    api_key: str = ""                        # API 密钥
-    api_base_url: str = ""                   # 自定义 API 地址（可选）
-    api_model: str = ""                      # API 模型名（如 deepseek-reasoner）
-    api_monthly_budget: float = Field(default=200.0, ge=0)  # 月预算上限（元）
-    api_overflow_threshold: int = Field(default=2, ge=0)    # 本地排队超过 N 个时溢出到 API
+    # ---- 视觉模型（拍照录题 / 扫描件 OCR；可独立配免费视觉档）----
+    vision_provider: str = ""                # 留空 = 跟随 api_provider
+    vision_api_key: str = ""                 # 留空 = 跟随 api_key（加密落盘）
+    vision_model: str = ""                   # 留空用供应商预设；解析不到则视觉功能不可用
 
-    # ---- 本地模型（Ollama）----
+    # ---- 本地模型（Ollama：离线兜底 / 纯本地模式主力）----
     ollama_base_url: str = "http://localhost:11434"
-    ollama_model: str = "qwen2.5-math:7b"  # 默认主力：Qwen2.5 Math 7B，数学中文双强，高性价比
+    ollama_model: str = "qwen2.5-math:7b"  # 本地兜底主力：数学中文双强、显存友好
     ollama_timeout: int = Field(default=120, ge=10)
-    prefer_local_model: bool = True  # v5 架构：AI 推理全部走本地 Ollama，无外部 API
-
-    # ---- 成本控制 ----
-    daily_api_budget: float = Field(default=2.0, ge=0)
-    batch_generate_confirm: bool = True
-    analysis_local_first: bool = True
-    monthly_cost_limit: float = Field(default=50.0, ge=0)
-
-    # ---- 数据库 ----
-    db_encryption: bool = False
-    db_auto_vacuum: bool = True
-    db_wal_mode: bool = True
+    # False = API 优先（有 Key 即用，断网/超预算自动回本地）；
+    # True  = 本地优先（仅排队溢出或 Ollama 离线才走 API），适合想省 token 或数据不出门的部署。
+    prefer_local_model: bool = False
 
     # ---- FSRS 记忆算法 ----
-    fsrs_target_retention: float = Field(default=0.9, gt=0, le=1)
     fsrs_max_interval: int = Field(default=36500, ge=1)
     fsrs_request_retention: float = Field(default=0.9, gt=0, le=1)
 
-    # ---- 游戏化设置 ----
-    gamify_enabled: bool = True
+    # ---- 游戏化 ----
     daily_xp_goal: int = Field(default=100, ge=0)
-    streak_reminder: bool = True
-
-    # ---- 复盘总结 ----
-    review_weekly_enabled: bool = True
-    review_weekly_day: str = "sunday"
-    review_monthly_enabled: bool = True
-    review_monthly_day: int = Field(default=1, ge=1, le=28)
-    review_auto_generate: bool = False
-
-    # ---- 自动备份 ----
-    auto_backup_enabled: bool = True
-    auto_backup_interval_hours: int = Field(default=24, ge=1)
-    backup_keep_days: int = Field(default=30, ge=1)
-
-    # ---- 每日爬虫 ----
-    daily_scrape_enabled: bool = False
-    daily_scrape_time: str = "08:00"
-    daily_scrape_medium_high: int = Field(default=10, ge=0)
-    daily_scrape_advanced: int = Field(default=7, ge=0)
-    daily_scrape_olympiad: int = Field(default=3, ge=0)
 
     # ---- UI 设置 ----
     ui_theme: str = "dark"
-    ui_default_view: str = "dashboard"
     show_reasoning: str = "auto"  # 思维链显示策略：auto/always/never
 
     @model_validator(mode="after")
@@ -159,8 +115,6 @@ class AppConfig(BaseModel):
             "backup_dir": ("backups",),
             "export_dir": ("exports",),
             "temp_dir": ("tmp",),
-            "review_dir": ("reviews",),
-            "mindmap_dir": ("mindmaps",),
         }
         for field, parts in derivations.items():
             current = getattr(self, field)
@@ -175,8 +129,6 @@ class AppConfig(BaseModel):
         "backup_dir",
         "export_dir",
         "temp_dir",
-        "review_dir",
-        "mindmap_dir",
     )
     def _serialize_path(self, value: Path) -> str:
         """路径序列化为字符串，便于写入 JSON。"""

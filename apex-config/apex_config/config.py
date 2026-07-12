@@ -20,7 +20,15 @@ from .models import HOT_UPDATABLE_FIELDS, SENSITIVE_FIELDS, AppConfig
 from .validator import ensure_environment
 
 _CONFIG_FILENAME = "config.json"
-_API_KEY_FILENAME = "api_key.enc"
+# Key 按用途分文件加密落盘；"api" 沿用旧文件名，存量用户的 Key 无感迁移。
+_KEY_FILENAMES: dict[str, str] = {
+    "api": "api_key.enc",
+    "vision": "vision_key.enc",
+}
+
+# 2026-07-24 起 DeepSeek 停用的旧模型名：迁移时一律清空，让供应商预设接管。
+_RETIRED_API_MODELS = {"deepseek-chat", "deepseek-reasoner"}
+_LEGACY_DEEPSEEK_BASE_URL = "https://api.deepseek.com/v1"
 
 _lock = threading.RLock()
 _cached_config: AppConfig | None = None
@@ -49,20 +57,60 @@ def _resolve_data_dir(override: Path | None) -> Path:
     return Path.home() / ".apex"
 
 
-# API Key 优先级映射到对应的环境变量名
 # 环境变量可覆盖配置文件中的值，方便在 CI/容器等场景使用
 _ENV_OVERRIDE_MAP: dict[str, str] = {
-    "deepseek_api_key": "DEEPSEEK_API_KEY",
-    "deepseek_base_url": "DEEPSEEK_BASE_URL",
-    "deepseek_model": "DEEPSEEK_MODEL",
-    "deepseek_timeout": "DEEPSEEK_TIMEOUT",
+    "api_key": "APEX_API_KEY",
+    "api_provider": "APEX_API_PROVIDER",
+    "api_base_url": "APEX_API_BASE_URL",
+    "api_model": "APEX_API_MODEL",
+    "api_model_fast": "APEX_API_MODEL_FAST",
+    "api_monthly_budget": "APEX_API_MONTHLY_BUDGET",
+    "vision_provider": "APEX_VISION_PROVIDER",
+    "vision_api_key": "APEX_VISION_API_KEY",
+    "vision_model": "APEX_VISION_MODEL",
     "ollama_base_url": "OLLAMA_BASE_URL",
     "ollama_model": "OLLAMA_MODEL",
     "prefer_local_model": "PREFER_LOCAL_MODEL",
-    "daily_api_budget": "APEX_DAILY_API_BUDGET",
-    "monthly_cost_limit": "APEX_MONTHLY_COST_LIMIT",
     "ui_theme": "APEX_UI_THEME",
 }
+
+# 旧环境变量名兼容：新名未设置时按此表回退。
+_ENV_LEGACY_FALLBACK: dict[str, str] = {
+    "APEX_API_KEY": "DEEPSEEK_API_KEY",
+}
+
+
+def _env_value(env_var: str) -> str | None:
+    val = os.environ.get(env_var)
+    if val is None and env_var in _ENV_LEGACY_FALLBACK:
+        val = os.environ.get(_ENV_LEGACY_FALLBACK[env_var])
+    return val
+
+
+def _migrate_legacy_fields(raw: dict[str, Any]) -> dict[str, Any]:
+    """把 v5.6 及更早的 deepseek_* 配置迁移到统一的 api_* 字段。
+
+    幂等：新字段已有值时绝不覆盖；迁移后删除全部旧键，避免二次迁移。
+    """
+    if raw.get("deepseek_api_key") and not raw.get("api_key"):
+        raw["api_key"] = raw["deepseek_api_key"]
+    legacy_model = raw.get("deepseek_model")
+    if legacy_model and legacy_model not in _RETIRED_API_MODELS and not raw.get("api_model"):
+        raw["api_model"] = legacy_model
+    legacy_url = str(raw.get("deepseek_base_url") or "").rstrip("/")
+    if legacy_url and legacy_url != _LEGACY_DEEPSEEK_BASE_URL and not raw.get("api_base_url"):
+        raw["api_base_url"] = legacy_url
+    # 已停用的模型名清空，让供应商预设接管（否则 2026-07-24 后请求必挂）。
+    if raw.get("api_model") in _RETIRED_API_MODELS:
+        raw["api_model"] = ""
+    if raw.get("api_model_fast") in _RETIRED_API_MODELS:
+        raw["api_model_fast"] = ""
+    for key in (
+        "deepseek_api_key", "deepseek_base_url", "deepseek_model",
+        "deepseek_timeout", "deepseek_max_retries", "deepseek_enable_thinking",
+    ):
+        raw.pop(key, None)
+    return raw
 
 
 def _apply_env_overrides(config: AppConfig) -> AppConfig:
@@ -73,7 +121,7 @@ def _apply_env_overrides(config: AppConfig) -> AppConfig:
     """
     overrides: dict[str, Any] = {}
     for field_name, env_var in _ENV_OVERRIDE_MAP.items():
-        env_val = os.environ.get(env_var)
+        env_val = _env_value(env_var)
         if env_val is None:
             continue
         # 尝试转换类型（int/float/bool）
@@ -122,6 +170,9 @@ def load_config(data_dir: Path | None = None) -> AppConfig:
         if isinstance(loaded, dict):
             raw = loaded
 
+    # v5.6 → v5.7 旧字段迁移（deepseek_* → api_*）。
+    raw = _migrate_legacy_fields(raw)
+
     # 始终以传入/解析出的 data_dir 为准，保证路径派生一致。
     raw.setdefault("data_dir", str(base_dir))
 
@@ -138,9 +189,12 @@ def load_config(data_dir: Path | None = None) -> AppConfig:
     config = _apply_env_overrides(config)
 
     # 加密存储的 API Key（优先级略高于配置文件，但环境变量仍可覆盖）
-    stored_key = _read_api_key(base_dir)
-    if stored_key and not os.environ.get("DEEPSEEK_API_KEY"):
-        config = config.model_copy(update={"deepseek_api_key": stored_key})
+    stored_key = _read_api_key(base_dir, kind="api")
+    if stored_key and not _env_value("APEX_API_KEY"):
+        config = config.model_copy(update={"api_key": stored_key})
+    stored_vision = _read_api_key(base_dir, kind="vision")
+    if stored_vision and not _env_value("APEX_VISION_API_KEY"):
+        config = config.model_copy(update={"vision_api_key": stored_vision})
 
     # 首次运行：落盘一份默认配置，方便用户后续编辑。
     if not cfg_path.exists():
@@ -285,39 +339,43 @@ def import_config(source: Path, *, apply: bool = True) -> AppConfig:
 # ---------------------------------------------------------------------------
 
 
-def set_api_key(api_key: str, *, data_dir: Path | None = None) -> None:
-    """加密存储 DeepSeek API Key，并更新单例配置。
+def set_api_key(api_key: str, *, data_dir: Path | None = None, kind: str = "api") -> None:
+    """加密存储 API Key，并更新单例配置。
 
     若安装了 apex-crypto，使用设备密钥派生 + AES-256-GCM 加密；
     否则降级为 base64 混淆（仍不以明文落在 config.json）。
 
     Args:
-        api_key: 明文 API Key。
+        api_key: 明文 API Key；传空串表示清除。
         data_dir: 数据根目录，默认与当前配置一致。
+        kind: "api"（主引擎）或 "vision"（视觉模型）。
     """
     global _cached_config
+    if kind not in _KEY_FILENAMES:
+        raise ValueError(f"未知的 Key 类型：{kind}（可选：{sorted(_KEY_FILENAMES)}）")
     base_dir = _resolve_data_dir(data_dir)
     base_dir.mkdir(parents=True, exist_ok=True)
-    _write_api_key(api_key, base_dir)
+    _write_api_key(api_key, base_dir, kind=kind)
+    field = "api_key" if kind == "api" else "vision_api_key"
     with _lock:
         if _cached_config is not None:
-            _cached_config = _cached_config.model_copy(
-                update={"deepseek_api_key": api_key}
-            )
+            _cached_config = _cached_config.model_copy(update={field: api_key})
 
 
-def _api_key_path(data_dir: Path) -> Path:
-    return data_dir / _API_KEY_FILENAME
+def _api_key_path(data_dir: Path, kind: str = "api") -> Path:
+    return data_dir / _KEY_FILENAMES[kind]
 
 
-def _write_api_key(api_key: str, data_dir: Path) -> None:
-    payload = _encrypt_secret(api_key)
-    path = _api_key_path(data_dir)
-    _atomic_write_bytes(path, payload)
+def _write_api_key(api_key: str, data_dir: Path, *, kind: str = "api") -> None:
+    path = _api_key_path(data_dir, kind)
+    if not api_key:
+        path.unlink(missing_ok=True)
+        return
+    _atomic_write_bytes(path, _encrypt_secret(api_key))
 
 
-def _read_api_key(data_dir: Path) -> str:
-    path = _api_key_path(data_dir)
+def _read_api_key(data_dir: Path, *, kind: str = "api") -> str:
+    path = _api_key_path(data_dir, kind)
     if not path.exists():
         return ""
     try:
@@ -389,7 +447,7 @@ def init_wizard(
     _write_config_file(config, _config_file_path(base_dir))
     if api_key:
         set_api_key(api_key, data_dir=base_dir)
-        config = config.model_copy(update={"deepseek_api_key": api_key})
+        config = config.model_copy(update={"api_key": api_key})
     with _lock:
         _cached_config = config
     return config
