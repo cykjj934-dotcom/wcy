@@ -85,7 +85,7 @@ _VIEW_CONFIGS = {
     'cube': {'elev': 20, 'azim': -55},      # 正方体：稍低视角，看清三个面
     'cuboid': {'elev': 18, 'azim': -55},    # 长方体：稍低视角
     'pyramid4': {'elev': 25, 'azim': -60},  # 四棱锥：稍高视角，看清底面
-    'pyramid3': {'elev': 30, 'azim': -50},  # 三棱锥：更高视角
+    'pyramid3': {'elev': 35, 'azim': -65},  # 三棱锥：更高视角，更大方位角拉开P和C
     'prism3': {'elev': 22, 'azim': -55},    # 三棱柱
     'tetrahedron': {'elev': 35, 'azim': -45},  # 正四面体
     'cylinder': {'elev': 20, 'azim': -60},  # 圆柱
@@ -238,10 +238,10 @@ def _get_label_offsets(shape: str) -> dict[str, tuple[float, float, float]]:
         }
     elif shape in ('pyramid3', 'tetrahedron'):
         return {
-            'A': (-0.18, -0.1, -0.12),
-            'B': (0.12, -0.1, -0.12),
-            'C': (0.0, -0.1, 0.18),
-            'P': (0.0, 0.15, 0.0),
+            'A': (-0.25, -0.12, -0.15),   # 左前下
+            'B': (0.18, -0.12, -0.15),    # 右前下
+            'C': (0.0, -0.12, 0.28),      # 后下（z偏移加大）
+            'P': (0.0, 0.28, 0.0),        # 顶点（向上加大偏移，远离C）
         }
     elif shape == 'prism3':
         return {

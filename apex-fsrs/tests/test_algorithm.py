@@ -119,14 +119,17 @@ def test_difficulty_increases_on_again() -> None:
 
 def test_rating_from_score() -> None:
     assert Rating.from_score(0) is Rating.AGAIN
-    assert Rating.from_score(3) is Rating.EASY
+    assert Rating.from_score(1) is Rating.HARD
+    assert Rating.from_score(2) is Rating.FAMILIAR
+    assert Rating.from_score(3) is Rating.GOOD
+    assert Rating.from_score(4) is Rating.EASY
     with pytest.raises(InvalidRatingError):
         Rating.from_score(9)
 
 
 def test_review_accepts_int_rating() -> None:
     fsrs = FSRS()
-    result = fsrs.review(fsrs.new_card(), 3)  # int -> Rating.GOOD
+    result = fsrs.review(fsrs.new_card(), 4)  # int 4 -> Rating.GOOD (5级映射: 0=AGAIN,1=HARD,2=FAMILIAR,3=GOOD,4=EASY)
     assert result.rating is Rating.GOOD
 
 
@@ -136,10 +139,10 @@ def test_review_invalid_rating() -> None:
         fsrs.review(fsrs.new_card(), 99)
 
 
-def test_preview_four_ratings() -> None:
+def test_preview_five_ratings() -> None:
     fsrs = FSRS()
     card = fsrs.review(fsrs.new_card(), Rating.GOOD).card
     preview = fsrs.preview(card)
-    assert set(preview) == {Rating.AGAIN, Rating.HARD, Rating.GOOD, Rating.EASY}
-    # Easy 间隔 >= Good >= Hard
-    assert preview[Rating.EASY] >= preview[Rating.GOOD] >= preview[Rating.HARD]
+    assert set(preview) == {Rating.AGAIN, Rating.HARD, Rating.FAMILIAR, Rating.GOOD, Rating.EASY}
+    # Easy 间隔 >= Good >= Familiar >= Hard
+    assert preview[Rating.EASY] >= preview[Rating.GOOD] >= preview[Rating.FAMILIAR] >= preview[Rating.HARD]

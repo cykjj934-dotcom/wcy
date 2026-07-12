@@ -6,6 +6,11 @@ set -e
 
 cd "$(dirname "$0")" || exit 1
 
+# ── macOS .command 文件不加载 shell profile，手动补充 PATH ──────
+[ -f /opt/homebrew/bin/uv ] && export PATH="/opt/homebrew/bin:$PATH"
+[ -f /usr/local/bin/uv ] && export PATH="/usr/local/bin:$PATH"
+[ -f "$HOME/.cargo/bin/uv" ] && export PATH="$HOME/.cargo/bin:$PATH"
+
 echo ""
 echo "  ╔══════════════════════════════════════╗"
 echo "  ║     Project Apex v5 · 数学满分系统   ║"
@@ -46,8 +51,24 @@ echo "🔍 检查依赖…"
 uv sync --quiet 2>/dev/null || uv sync
 echo "✅ 依赖就绪"
 
-# 4. 启动
-PORT="${APEX_PORT:-7860}"
+# 4. 启动与端口占用检查 — 自动探测空闲端口，不占用任何已运行进程，无需人工确认
+BASE_PORT="${APEX_PORT:-7860}"
+PORT="$BASE_PORT"
+TRIES=0
+while lsof -t -i :"${PORT}" >/dev/null 2>&1; do
+    PORT=$((PORT + 1))
+    TRIES=$((TRIES + 1))
+    if [ "$TRIES" -ge 50 ]; then
+        echo "❌ 端口 ${BASE_PORT}-$((BASE_PORT + 49)) 均被占用，请手动释放端口后重试。"
+        read -r -p "按回车键退出…" _
+        exit 1
+    fi
+done
+if [ "$PORT" != "$BASE_PORT" ]; then
+    echo "⚠️  端口 ${BASE_PORT} 已被占用，已自动切换到空闲端口 ${PORT}。"
+fi
+export APEX_WEB_PORT="${PORT}"
+
 echo ""
 echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
 echo "  🚀 Project Apex 启动成功！"

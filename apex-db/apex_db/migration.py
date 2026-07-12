@@ -65,9 +65,27 @@ def _v2_fix_memory_states(conn: sqlite3.Connection) -> None:
     conn.execute("DROP TABLE _memory_states_legacy")
 
 
+def _v3_question_types(conn: sqlite3.Connection) -> None:
+    """questions 增加题型体系列：question_type（fill/single_choice/multi_choice/solution）
+    与 options（选择题选项 JSON 数组）。
+
+    幂等：列已存在（新库由规范 DDL 直接建出）则跳过。
+    """
+    cols = {row["name"] for row in conn.execute("PRAGMA table_info(questions)").fetchall()}
+    if not cols:  # 表不存在：交由 initialize 的规范 DDL 建表
+        return
+    if "question_type" not in cols:
+        conn.execute(
+            "ALTER TABLE questions ADD COLUMN question_type TEXT NOT NULL DEFAULT 'fill'"
+        )
+    if "options" not in cols:
+        conn.execute("ALTER TABLE questions ADD COLUMN options TEXT NOT NULL DEFAULT '[]'")
+
+
 # 迁移注册表：从 v1 起若需升级，在此追加 (目标版本, 迁移函数)。
 MIGRATIONS: list[tuple[int, MigrationFn]] = [
     (2, _v2_fix_memory_states),
+    (3, _v3_question_types),
 ]
 
 

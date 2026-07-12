@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "apex-web",
+      "runtimeExecutable": "uv",
+      "runtimeArgs": ["run", "uvicorn", "apex_web.api.server:app", "--host", "127.0.0.1", "--port", "7899"],
+      "port": 7899
+    }
+  ]
+}

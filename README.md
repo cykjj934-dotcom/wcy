@@ -1,134 +1,87 @@
-# Project Apex v5 — 深度学习知识引擎
+# Project Apex v5 — 高中数学学习平台
 
-**整合版：38 个业务模块 + 全新 Web UI + DeepSeek / Ollama 双后端**
+**25 个业务模块 · FastAPI + 原生 JS 单页 UI · 纯本地 Ollama 推理（零外部 API）**
 
-一个 uv workspace，基于 Project Apex 所有历史版本的优点整合而成。
+一个 uv workspace 单体仓库。产品双板块：**刷题训练**（题库/考试/错题/复习全闭环）
++ **自建视频课程**（管理员上传视频、配课后题）。多账号体系（首位注册者为管理员），
+纯高中数学，零付费零广告。
 
-## 版本特性
+## AI 使用原则（本项目的架构底线）
 
-| 特性 | v1 | v2 | v3/v4 | **v5** |
-|------|:--:|:--:|:-----:|:------:|
-| 业务模块数 | 34 | 39 | 38 | **38** |
-| Web UI | Streamlit | FastAPI+SPA | Streamlit | **FastAPI+SPA** |
-| 深色/浅色自适应 | ❌ | ✅ | ❌ | ✅ |
-| AI 后端 | DeepSeek | DeepSeek+Ollama | DeepSeek+Ollama | **DeepSeek+Ollama** |
-| 一键启动 | ✅ | ✅ | ✅ | **✅** |
-| 离线可用 | ✅ | ✅ | ✅ | ✅ |
-| 数学公式渲染 | ❌ | ❌ | ❌ | **✅ MathJax** |
-| AI 训练舱 | 需 Key | 本地优先 | 需 Key | **本地优先** |
-| 间隔复习 | FSRS v5 | FSRS v5 | FSRS v5 | **FSRS v5** |
-| 出错本+错因分析 | ✅ | ✅ | ✅ | ✅ |
+> **能不用模型就不用；用模型的场景就把价值榨干。**
 
-## 38 个业务模块（8 批全部完成）
+| 场景 | 引擎 | 为什么 |
+|------|------|--------|
+| 填空题判分 | SymPy 代数等价 + 规则归一化 | 数学对错是精确问题，模型又慢又会瞎判 |
+| 选择题判分 | 字母集合比较（多选按高考规则部分分） | 无需任何智能 |
+| **解答题批改** | **本地 LLM 按步骤给分（0-100 + 分步点评）** | 过程判分只有模型能做——对标拍照批改，本地免费 |
+| AI 现场出题 | 本地 LLM + 联网素材 + 查重入库 | 小模块没题也能练，题永久沉淀 |
+| 错因讲解/反例 | 本地 LLM（异步，不阻塞判题） | 讲解是模型的强项 |
+| 文档导入增强 | 规则切题优先，AI 只做补分类/纠题型 | 规则能干的不劳模型 |
+| 周/月复盘、分数预测、学习画像 | 纯统计模板 | 数据汇总要确定性和瞬时，模型只会添乱 |
+| 变式题、提示阶梯、先修链 | 本地规则/模板 | 同上 |
 
-### 第1批 — 基础设施
-- **apex-config** — 配置管理（单例、热更新、API Key 加密、成本追踪）
-- **apex-logger** — 日志系统（分级、轮转、性能计时、审计）
-- **apex-crypto** — 加密工具（AES-256-GCM 字段加密、设备密钥派生）
-- **apex-db** — 数据库层（SQLite+WAL、CRUD、迁移、事务）
-- **apex-backup** — 自动备份与恢复
-- **apex-seed** — 种子数据（105知识点、45经典题、系统标签、成就）
-- **apex-jobqueue** — 异步任务队列
+## 模块清单（25 个）
 
-### 第2批 — 数学引擎 + AI
-- **apex-math** — 数学判定引擎（SymPy 多维同构校验）
-- **apex-deepseek** — DeepSeek 教育学封装
-- **apex-parser** — AI 题目解析器
-- **apex-graphics** — 数学图形渲染（matplotlib+SymPy）
+**基础设施**：apex-config / apex-logger / apex-crypto / apex-db / apex-backup /
+apex-seed / apex-jobqueue
 
-### 第3批 — 知识网络
-- **apex-links** — 双向链接系统
-- **apex-graph** — 知识图谱可视化（networkx）
-- **apex-tags** — 标签体系
-- **apex-classifier** — 自动归类引擎
+**数学与 AI 引擎**：apex-math（SymPy 判定）/ apex-math-formula（LaTeX 规范化）/
+apex-graphics（函数/几何/立体绘图 + 保守版题图自动生成）/ apex-ollama（本地 LLM 客户端）
 
-### 第4批 — FSRS 记忆引擎 + 游戏化
-- **apex-fsrs** — FSRS v5 记忆算法
-- **apex-review-scheduler** — 复习调度器
-- **apex-xp** — 经验值与等级系统
-- **apex-streak** — 连胜机制
-- **apex-achievements** — 成就系统（32个成就）
+**知识网络**：apex-links / apex-graph / apex-tags
 
-### 第5批 — 题库管理
-- **apex-library** — 题库业务层
-- **apex-mistakes** — 错题本系统
-- **apex-premium** — 好题典藏
-- **apex-import** — 文档导入（Word/Markdown）
+**记忆与游戏化**：apex-fsrs（FSRS v5）/ apex-review-scheduler / apex-xp / apex-achievements
 
-### 第6批 — 变式 + 苏格拉底 + 费曼
-- **apex-variant** — 变式题多重审核引擎
-- **apex-socrates** — 苏格拉底引导导师
-- **apex-feynman** — 费曼答辩
+**题库与学习闭环**：apex-library / apex-mistakes / apex-import（文档导入）/
+apex-variant（本地变式）/ apex-review-engine（周月复盘，纯统计）/ apex-adaptive（自适应难度）
 
-### 第7批 — 复盘总结
-- **apex-review-engine** — 复盘引擎
-- **apex-methodology** — 解题方法论
-- **apex-mindmap** — 思维导图
-
-### 第8批 — UI + 集成
-- **apex-web** — FastAPI + SPA Web UI（全新 v5 界面）
-- **apex-io** — 多格式导入导出
-- **apex-backup-ui** — 备份恢复 UI
-- **apex-main** — 主入口与集成
-
-### v2 新增（已整合）
-- **apex-math-formula** — 数学公式处理
-- **apex-adaptive** — 自适应学习
-- **apex-ollama** — 本地 Ollama 模型
-- **apex-scraper** — 题目爬取
+**应用层**：apex-main（初始化/集成）/ apex-web（全部 API + 单文件 SPA）
 
 ## 一键启动
 
 **双击 `启动Apex.command`** → 浏览器自动打开 http://localhost:7860
 
-### 或命令行启动
-
 ```bash
-cd /Users/burger/Desktop/软件工程5
 uv sync                    # 安装依赖（仅首次）
-uv run python -m apex_web  # 启动服务
+uv run python -m apex_web  # 启动服务（端口被占自动 +1）
+uv run pytest              # 全量测试
 ```
 
-### 自定义端口
+部署到云服务器（含**服务器选型三档建议**、Ollama 调优、Nginx/HTTPS、cron 备份）
+见 [DEPLOY.md](DEPLOY.md)。
 
-```bash
-APEX_PORT=8080 uv run python -m apex_web
-```
+## 功能地图（13 页）
 
-## 界面预览
-
-- 🏠 **今天学什么** — 行动中枢：最薄弱模块 TOP5、高频错题、今日待复习
-- ✏️ **练题** — 随机/错题强化/每日推荐，多策略判题
-- 🤖 **AI 训练舱** — AI 命题 + 苏格拉底引导 + 多轮对话
-- ❌ **错题本** — 自动归集 + 错误类型分析 + 知识漏洞溯源
-- 📈 **间隔复习** — FSRS v5 调度，四级评分
-- ⚙️ **设置** — API Key、模型配置、学习偏好
+- 🏠 **今日学习** — 高考倒计时 + 今日计划（到期复习/错题重练/薄弱专项/新题保量）+ 周进步
+- 📚 **我的课程** — 视频上传/播放（倍速/断点续播/Range 流）+ 课后题 + 留言 + 课堂笔记
+- ✏️ **练题** — 四种题型；填空 SymPy 判分、选择字母判分、**解答题 AI 分步批改（新）**；收藏/提示/变式/分步解析
+- 🤖 **AI 训练舱** — 本地模型出题/判题/追问，SymPy 最终裁决
+- ⚡ **速练** — 限时三模块连刷
+- 📄 **考试中心** — 新高考结构智能组卷 + 真题档案 + **历史成绩单（新）**
+- ❌ **错题本** — FSRS 重练排程 + **AI 讲错因（新）** + 手动录错题 + 打印导出
+- 📈 **复习** — FSRS 四档评分，间隔透明；**先回忆再看答案（新，对标 Anki）**
+- 🧭 **知识图谱** — 掌握度清单 + 先修链学习路径 + 一键"练这个模块"（没题时 AI 现场出）
+- 📊 **学习报告** — 周/月复盘 + 高考分数预测（纯统计）+ 三项事实学习画像
+- 🏆 **成就** — 35 个成就进度
+- 🗂 **题库管理**（管理员）— 题目编辑器/组卷/试卷 JSON 导入/文档解析导入/缺图题清单/来源筛选
+- ⚙️ **设置** — 学习进度（年级出题过滤）/高考年份/模型配置/AI 引擎健康面板
 
 ## 技术栈
 
-- **后端**：Python 3.12+ / FastAPI / uvicorn
-- **前端**：原生 JS 单文件 SPA / MathJax 公式渲染
-- **AI**：DeepSeek V4-Pro（线上）/ Ollama（本地 qwen2.5:7b / deepseek-r1:7b）
-- **数学**：SymPy / matplotlib / networkx
-- **数据**：SQLite + WAL / FSRS v5
-- **包管理**：uv workspace（38 个可独立 import 的模块）
+- **后端** Python 3.12+ / FastAPI / uvicorn（单进程，SQLite + 进程内缓存）
+- **前端** 原生 JS 单文件 SPA（`apex-web/apex_web/static/index.html`，无构建步骤）/ KaTeX
+- **AI** 本地 Ollama：主力 `qwen3:30b-a3b`（MoE 激活 3B，24G 显存甜点位），降级 `deepseek-r1:14b` → `gemma2:9b`
+- **数学** SymPy / matplotlib / networkx
+- **数据** SQLite + WAL；主库（共享内容）+ 每学生独立库 ATTACH，零改动数据隔离
+- **包管理** uv workspace
 
 ## 开发约定
 
-- Python 3.12+，全量类型注解
-- 自定义异常类，禁止裸 `raise Exception`
-- 单元测试覆盖率 ≥ 85%
-- 所有用户数据在 `~/.apex/` 下
-- 所有耗时操作通过 apex-jobqueue 异步执行
-- 所有数据库写入使用事务
-
-## 对比旧版
-
-| 旧版 | 状态 |
-|------|------|
-| 软件工程1 | 原始 Streamlit 版，34模块，仅 DeepSeek |
-| 软件工程2 | 重构版，FastAPI 深色 UI，有 Git 仓库 |
-| 软件工程3 | 回退 Streamlit，38模块但 UI 倒退 |
-| 软件工程4 | v3 去 Git 清理版 |
-
-**v5 = v2 的现代 UI + v4 的完整模块 + 参考 UI 的干净设计 + MathJax 公式支持**
+- Python 3.12+，全量类型注解；自定义异常，禁止裸 `raise Exception`
+- 改动必须跑全量 `uv run pytest`（约 1000 用例）
+- 改静态文件/代码后必须重启正在运行的服务实例（`_load_html` 有缓存）
+- `questions.difficulty` 是 0.0-1.0 连续浮点；星级换算走 `core/practice._difficulty_stars`
+- apex-db 的 `Database` 自动提交、**没有 `db.commit()`**；多语句原子操作用
+  `with db.transaction() as conn` 且块内必须用 `conn`
+- 公式渲染统一 `renderMath()`（KaTeX 手动扫描），不要引入 auto-render

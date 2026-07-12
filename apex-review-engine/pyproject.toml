@@ -9,10 +9,6 @@ dependencies = [
     "apex-mistakes",
     "apex-fsrs",
     "apex-graph",
-    "apex-methodology",
-    "apex-feynman",
-    "apex-deepseek",
-    "apex-jobqueue",
     "apex-logger",
 ]
 

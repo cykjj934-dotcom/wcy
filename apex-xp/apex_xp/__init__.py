@@ -5,7 +5,7 @@
 典型用法::
 
     from apex_xp import calculate_xp, level_info, award_xp
-    result = calculate_xp(is_correct=True, difficulty=0.9, is_new=True, streak_days=7)
+    result = calculate_xp(is_correct=True, difficulty=0.9)
     info = level_info(2500)   # info.level, info.title, info.progress
 """
 
@@ -16,9 +16,6 @@ from .calculator import (
     calculate_xp,
     detect_anomaly,
     difficulty_weight,
-    new_card_decay,
-    repeat_factor,
-    streak_bonus,
 )
 from .daily_goal import GOAL_ACHIEVE_BONUS, award_goal_bonus, daily_goal_status
 from .exceptions import InvalidLevelError, InvalidXPError, XPError
@@ -59,9 +56,6 @@ __all__ = [
     "level_for_xp",
     "level_info",
     "month_xp",
-    "new_card_decay",
-    "repeat_factor",
-    "streak_bonus",
     "summary",
     "title_for_level",
     "today_xp",

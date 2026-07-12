@@ -1,7 +1,7 @@
 """周复盘。
 
 每周生成：错题统计与分类、高频错误、知识点掌握度变化、下周建议、个人避坑手册。
-结果持久化到 ``reviews`` 表（review_type='weekly'）。
+结果持久化到 ``reviews`` 表（review_type='weekly'）。纯统计模板生成，确定性、瞬时。
 """
 
 from __future__ import annotations
@@ -11,9 +11,6 @@ from datetime import date
 from apex_db import Database
 from apex_db.crud import reviews as reviews_crud
 from apex_db.models import Review
-from apex_deepseek import DeepSeekClient
-from apex_feynman import FeynmanRecorder
-from apex_jobqueue import submit_job
 from apex_logger import get_logger
 
 from .mistake_book import generate_handbook, render_handbook_markdown
@@ -28,8 +25,6 @@ def generate_weekly_review(
     db: Database,
     *,
     reference_date: date | None = None,
-    client: DeepSeekClient | None = None,
-    recorder: FeynmanRecorder | None = None,
     persist: bool = True,
 ) -> ReviewResult:
     """生成本周复盘。
@@ -37,8 +32,6 @@ def generate_weekly_review(
     Args:
         db: 数据库。
         reference_date: 参考日期（决定是哪一周）；缺省今天。
-        client: 可选 DeepSeek 客户端。
-        recorder: 可选费曼记录器。
         persist: 是否持久化到 reviews 表并更新掌握度快照。
 
     Returns:
@@ -49,10 +42,7 @@ def generate_weekly_review(
     prev = load_snapshot(db, PeriodType.WEEKLY)
     curr = mastery_snapshot(db)
 
-    handbook = generate_handbook(
-        db, period, client=client, recorder=recorder,
-        prev_snapshot=prev, curr_snapshot=curr,
-    )
+    handbook = generate_handbook(db, period, prev_snapshot=prev, curr_snapshot=curr)
     pushes = push_for_weak_points(db, top=5)
 
     result = ReviewResult(
@@ -82,18 +72,3 @@ def get_weekly_history(db: Database, *, limit: int | None = None) -> list[Review
 def latest_weekly(db: Database) -> Review | None:
     """最近一次周复盘。"""
     return reviews_crud.latest(db, "weekly")
-
-
-def submit_weekly_job(db: Database, *, reference_date: date | None = None) -> str:
-    """把周复盘生成提交到 apex-jobqueue 异步执行，返回 job_id。"""
-
-    def _task(progress_callback=None) -> dict:  # type: ignore[no-untyped-def]
-        if progress_callback:
-            progress_callback(30, "汇总本周数据、生成避坑手册...")
-        result = generate_weekly_review(db, reference_date=reference_date)
-        if progress_callback:
-            progress_callback(100, "完成")
-        return {"review_id": result.review_id, "label": result.period.label,
-                "total": result.overview.total, "accuracy": result.overview.accuracy}
-
-    return submit_job("weekly_review", _task)

@@ -1,27 +1,51 @@
 """解题方法论提炼（复盘视角）。
 
 从本期实际用到的解题方法中，提炼出几条「通用解题方法/原则」，沉淀为可复用的方法论。
-复用 apex-methodology 识别方法，再映射为原则性表述。
+纯关键词识别 + 原则映射表——确定性、瞬时，这类聚合统计不需要模型。
 """
 
 from __future__ import annotations
 
 from apex_db import Database
-from apex_deepseek import ChatMessage, DeepSeekClient, Role
-from apex_deepseek.exceptions import DeepSeekError
-from apex_logger import get_logger
-from apex_methodology import methods_for_question
+from apex_db.crud import questions as questions_crud
+from apex_db.crud import solutions as solutions_crud
 
 from .models import Period
 from .statistics import period_attempts
-
-_logger = get_logger("apex.review_engine")
 
 # 始终给出的通用原则。
 _GENERIC_PRINCIPLES = [
     "定义域优先原则：做任何函数题先写定义域",
     "结果检验三步法：代回去、看范围、想特例",
 ]
+
+# 解题方法关键词 → 方法名（原 apex-classifier 规则表，包已裁撤，规则内联）。
+_METHOD_KEYWORDS: dict[str, str] = {
+    "分离参数": "分离参数",
+    "数形结合": "数形结合",
+    "分类讨论": "分类讨论",
+    "换元": "换元法",
+    "构造函数": "构造法",
+    "构造": "构造法",
+    "配方": "配方法",
+    "待定系数": "待定系数法",
+    "数学归纳": "数学归纳法",
+    "反证": "反证法",
+    "放缩": "放缩法",
+    "整体代换": "整体代换",
+    "辅助角": "辅助角公式",
+    "辅助线": "作辅助线",
+    "向量法": "向量法",
+    "坐标法": "坐标法",
+    "参数方程": "参数方程",
+    "点差法": "点差法",
+    "错位相减": "错位相减法",
+    "裂项": "裂项相消法",
+    "设而不求": "设而不求",
+    "特殊值": "特殊值法",
+    "因式分解": "因式分解法",
+    "排除": "排除法",
+}
 
 # 方法 → 原则性表述。
 _METHOD_PRINCIPLE: dict[str, str] = {
@@ -38,15 +62,38 @@ _METHOD_PRINCIPLE: dict[str, str] = {
 }
 
 
-def extract_period_methodology(
-    db: Database, period: Period, *, client: DeepSeekClient | None = None, top: int = 3
-) -> list[str]:
+def _identify_methods(text: str) -> list[str]:
+    """从文本识别解题方法（去重，保序）。"""
+    text = text or ""
+    found: list[str] = []
+    for keyword, method in _METHOD_KEYWORDS.items():
+        if keyword in text and method not in found:
+            found.append(method)
+    return found
+
+
+def _methods_for_question(db: Database, question_id: int) -> list[str]:
+    """识别某题用到的解题方法（综合题面与各解法）。"""
+    q = questions_crud.get(db, question_id)
+    if q is None:
+        return []
+    texts = [q.content]
+    for sol in solutions_crud.list_for_question(db, question_id):
+        texts.append(f"{sol.method_name} {sol.method_category} {sol.content}")
+    found: list[str] = []
+    for t in texts:
+        for m in _identify_methods(t):
+            if m not in found:
+                found.append(m)
+    return found
+
+
+def extract_period_methodology(db: Database, period: Period, *, top: int = 3) -> list[str]:
     """提炼本期的通用解题方法论。
 
     Args:
         db: 数据库。
         period: 复盘周期。
-        client: 可选 DeepSeek 客户端（生成更具体的方法论）。
         top: 取使用最多的前几种方法对应的原则。
 
     Returns:
@@ -55,7 +102,7 @@ def extract_period_methodology(
     attempts = period_attempts(db, period)
     method_counts: dict[str, int] = {}
     for qid in {a.question_id for a in attempts}:
-        for method in methods_for_question(db, qid):
+        for method in _methods_for_question(db, qid):
             method_counts[method] = method_counts.get(method, 0) + 1
 
     top_methods = [m for m, _ in sorted(method_counts.items(), key=lambda kv: kv[1], reverse=True)]
@@ -64,27 +111,4 @@ def extract_period_methodology(
         principle = _METHOD_PRINCIPLE.get(method)
         if principle and principle not in principles:
             principles.append(principle)
-
-    if client is not None and top_methods:
-        try:
-            principles = _ai_principles(client, top_methods[:top], principles)
-        except DeepSeekError as exc:
-            _logger.warning("AI 方法论提炼失败，保留本地原则：%s", exc)
     return principles
-
-
-_AI_PROMPT = """你是数学学习教练。学生本周高频使用了这些解题方法：{methods}。
-请提炼 3-5 条「通用解题方法/原则」，每条一句话，具体可执行。
-只输出 JSON 字符串数组：["原则1", "原则2", ...]"""
-
-
-def _ai_principles(
-    client: DeepSeekClient, methods: list[str], fallback: list[str]
-) -> list[str]:
-    data = client.chat_structured(
-        [ChatMessage(Role.USER, _AI_PROMPT.format(methods="、".join(methods)))],
-        call_type="deep_summary",
-        validator=lambda obj: isinstance(obj, list),
-    )
-    principles = [str(s).strip() for s in data if str(s).strip()]
-    return principles or fallback

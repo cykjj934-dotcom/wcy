@@ -12,8 +12,6 @@ from apex_config import AppConfig
 from apex_db import Database, migrate
 from apex_db.crud import questions as questions_crud
 from apex_db.models import Question
-from apex_deepseek import DeepSeekClient
-from apex_deepseek.transport import ScriptedTransport
 
 
 @pytest.fixture()
@@ -55,38 +53,6 @@ def original_id(db: Database) -> int:
         ),
     )
 
-
-@pytest.fixture()
-def make_client(tmp_path: Path) -> Callable[[list[Any]], DeepSeekClient]:
-    """构造按脚本依次返回 JSON 的离线 AI 客户端。
-
-    传入若干「响应负载」（dict 或 list），每个会被序列化为一条 ScriptedTransport 响应。
-    """
-
-    cfg = AppConfig(data_dir=tmp_path / "apex", daily_api_budget=100.0)
-
-    def _factory(payloads: list[Any]) -> DeepSeekClient:
-        responses = []
-        for payload in payloads:
-            content = json.dumps(payload, ensure_ascii=False)
-            responses.append(
-                {
-                    "content": content,
-                    "reasoning_content": "",
-                    "usage": {
-                        "prompt_tokens": 40,
-                        "completion_tokens": 30,
-                        "completion_tokens_details": {"reasoning_tokens": 20},
-                    },
-                    "model": "deepseek-reasoner",
-                    "finish_reason": "stop",
-                }
-            )
-        return DeepSeekClient(
-            config=cfg, transport=ScriptedTransport(responses), sleep_func=lambda _s: None
-        )
-
-    return _factory
 
 
 @pytest.fixture()

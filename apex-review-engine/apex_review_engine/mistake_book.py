@@ -1,7 +1,7 @@
 """个人避坑手册生成。
 
-R1 读取本期错题数据，自动生成专属个人避坑手册：不是笼统的「你要细心」，而是具体到
-高频错误的典型场景、根本原因、避坑口诀与对应练习。AI 优先，本地模板兜底。
+读取本期错题数据，自动生成专属个人避坑手册：不是笼统的「你要细心」，而是具体到
+高频错误的典型场景、根本原因、避坑口诀与对应练习。纯规则映射，确定性、瞬时。
 """
 
 from __future__ import annotations
@@ -10,9 +10,6 @@ from typing import Any
 
 from apex_db import Database
 from apex_db.crud import knowledge as knowledge_crud
-from apex_deepseek import ChatMessage, DeepSeekClient, Role
-from apex_deepseek.exceptions import DeepSeekError
-from apex_feynman import FeynmanRecorder
 from apex_logger import get_logger
 
 from .methodology import extract_period_methodology
@@ -87,8 +84,6 @@ def generate_handbook(
     db: Database,
     period: Period,
     *,
-    client: DeepSeekClient | None = None,
-    recorder: FeynmanRecorder | None = None,
     prev_snapshot: dict[int, float] | None = None,
     curr_snapshot: dict[int, float] | None = None,
 ) -> Handbook:
@@ -97,17 +92,15 @@ def generate_handbook(
     Args:
         db: 数据库。
         period: 复盘周期。
-        client: 可选 DeepSeek 客户端（生成更具体的根因/口诀/重点）。
-        recorder: 可选费曼记录器。
         prev_snapshot / curr_snapshot: 掌握度前后快照（用于掌握度变化）。
 
     Returns:
         :class:`Handbook`。
     """
-    overview: Overview = compute_overview(db, period, recorder=recorder)
+    overview: Overview = compute_overview(db, period)
     top_errors = error_frequency(db, period, top=5)
     _fill_local(top_errors)
-    methodology = extract_period_methodology(db, period, client=client)
+    methodology = extract_period_methodology(db, period)
     pushes = push_for_weak_points(db, top=5)
 
     mastery_changes: list[MasteryChange] = []
@@ -115,55 +108,11 @@ def generate_handbook(
         mastery_changes = compute_mastery_changes(db, prev_snapshot, curr_snapshot)
 
     next_focus = _next_focus(top_errors, pushes)
-    source = "local"
-
-    if client is not None and top_errors:
-        try:
-            _enrich_with_ai(client, period, top_errors, next_focus)
-            source = "ai"
-        except DeepSeekError as exc:
-            _logger.warning("AI 避坑手册增强失败，保留本地内容：%s", exc)
 
     return Handbook(
         period=period, overview=overview, top_errors=top_errors, methodology=methodology,
-        mastery_changes=mastery_changes, next_focus=next_focus, source=source,
+        mastery_changes=mastery_changes, next_focus=next_focus, source="local",
     )
-
-
-_AI_PROMPT = """你是数学学习教练，请基于本期高频错误生成避坑建议。
-
-【高频错误】
-{errors}
-
-请只输出 JSON：
-{{"errors": [{{"error_type": str, "root_cause": str, "avoidance": str}}], "next_focus": [str]}}
-其中 avoidance 是朗朗上口的避坑口诀，next_focus 是下期重点（2-3 条）。"""
-
-
-def _enrich_with_ai(
-    client: DeepSeekClient, period: Period, top_errors: list[FrequentError], next_focus: list[str]
-) -> None:
-    errors_text = "\n".join(
-        f"- {e.error_type} ×{e.count}（场景：{'、'.join(e.scenarios) or '未知'}）" for e in top_errors
-    )
-    data: dict[str, Any] = client.chat_structured(
-        [ChatMessage(Role.USER, _AI_PROMPT.format(errors=errors_text))],
-        required_keys=["errors"],
-        call_type="deep_summary",
-    )
-    enrich = {
-        str(e.get("error_type", "")): e
-        for e in data.get("errors", [])
-        if isinstance(e, dict)
-    }
-    for err in top_errors:
-        item = enrich.get(err.error_type)
-        if item:
-            err.root_cause = str(item.get("root_cause", err.root_cause)) or err.root_cause
-            err.avoidance = str(item.get("avoidance", err.avoidance)) or err.avoidance
-    ai_focus = [str(f) for f in data.get("next_focus", []) if str(f).strip()]
-    if ai_focus:
-        next_focus[:] = ai_focus
 
 
 def render_handbook_markdown(handbook: Handbook) -> str:
@@ -175,7 +124,6 @@ def render_handbook_markdown(handbook: Handbook) -> str:
     lines.append(f"  正确：{o.correct} 道（{o.accuracy:.1%}）")
     lines.append(f"  错题：{o.wrong} 道")
     lines.append(f"  新知识点：{o.new_knowledge} 个")
-    lines.append(f"  费曼输出：{o.feynman_count} 次")
     lines.append("")
 
     if handbook.top_errors:

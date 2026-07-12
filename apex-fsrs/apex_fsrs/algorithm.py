@@ -107,30 +107,61 @@ class FSRS:
     # ---- 初始值 ----
 
     def init_stability(self, rating: Rating) -> float:
-        """首次评分的初始稳定性 S0(G) = w[G-1]。"""
-        return max(self.w[rating - 1], MIN_STABILITY)
+        """首次评分的初始稳定性 S0(G) = w[G-1]。
+
+        FAMILIAR 取 HARD 与 GOOD 的中点。
+        """
+        if rating == Rating.FAMILIAR:
+            return max((self.w[1] + self.w[2]) / 2, MIN_STABILITY)
+        if rating == Rating.GOOD:
+            return max(self.w[2], MIN_STABILITY)
+        if rating == Rating.EASY:
+            return max(self.w[3], MIN_STABILITY)
+        return max(self.w[rating - 1], MIN_STABILITY)  # AGAIN=w[0], HARD=w[1]
 
     def init_difficulty(self, rating: Rating) -> float:
-        """首次评分的初始难度 D0(G) = w4 - e^(w5·(G-1)) + 1。"""
-        d = self.w[4] - math.exp(self.w[5] * (rating - 1)) + 1.0
+        """首次评分的初始难度 D0(G) = w4 - e^(w5·(G-1)) + 1。
+
+        FAMILIAR 使用分数阶指数（rating=2.5），介于 HARD 和 GOOD 之间。
+        """
+        if rating == Rating.FAMILIAR:
+            idx = 2.5  # between HARD(2) and GOOD(3) on original 1-4 scale
+        elif rating == Rating.GOOD:
+            idx = 3.0  # original GOOD
+        elif rating == Rating.EASY:
+            idx = 4.0  # original EASY
+        else:
+            idx = float(rating)  # AGAIN=1.0, HARD=2.0
+        d = self.w[4] - math.exp(self.w[5] * (idx - 1.0)) + 1.0
         return self._clamp_difficulty(d)
 
     # ---- 更新 ----
 
     def next_difficulty(self, difficulty: float, rating: Rating) -> float:
-        """更新难度（线性阻尼 + 向 D0(Easy) 均值回归）。"""
-        delta = -self.w[6] * (rating - 3)
+        """更新难度（线性阻尼 + 向 D0(Easy) 均值回归）。
+
+        FAMILIAR 行为类似 GOOD，但难度下降幅度减半。
+        """
+        if rating == Rating.FAMILIAR:
+            # FAMILIAR: 用户熟悉但未完全掌握，难度微降
+            delta = -self.w[6] * 0.5  # 难度下降幅度减半
+        else:
+            delta = -self.w[6] * (rating - 4)  # AGAIN=1→+3w6, HARD=2→+2w6, GOOD=4→0, EASY=5→-w6
         damped = difficulty + delta * (10.0 - difficulty) / 9.0
-        target = self.init_difficulty(Rating.EASY)
+        target = self.init_difficulty(Rating.GOOD)  # FAMILIAR 向 Good 回归
         reverted = self.w[7] * target + (1.0 - self.w[7]) * damped
         return self._clamp_difficulty(reverted)
 
     def next_recall_stability(
         self, difficulty: float, stability: float, r: float, rating: Rating
     ) -> float:
-        """答对（Hard/Good/Easy）后的稳定性增长。"""
+        """答对（HARD/FAMILIAR/GOOD/EASY）后的稳定性增长。"""
         hard_penalty = self.w[15] if rating == Rating.HARD else 1.0
-        easy_bonus = self.w[16] if rating == Rating.EASY else 1.0
+        familiar_bonus = 0.5  # FAMILIAR: 稳定性增长系数减半
+        if rating == Rating.FAMILIAR:
+            easy_bonus = familiar_bonus
+        else:
+            easy_bonus = self.w[16] if rating == Rating.EASY else 1.0
         growth = (
             math.exp(self.w[8])
             * (11.0 - difficulty)
@@ -190,7 +221,10 @@ class FSRS:
             r_before = 1.0
             updated.difficulty = self.init_difficulty(rating)
             updated.stability = self.init_stability(rating)
-            updated.state = State.RELEARNING if rating == Rating.AGAIN else State.REVIEW
+            if rating in (Rating.AGAIN, Rating.FAMILIAR):
+                updated.state = State.LEARNING  # FAMILIAR 视为「学习中」，不走再学习
+            else:
+                updated.state = State.REVIEW
             if rating == Rating.AGAIN:
                 updated.lapses += 1
         else:
@@ -205,6 +239,7 @@ class FSRS:
                 updated.lapses += 1
                 updated.state = State.RELEARNING
             else:
+                # HARD / FAMILIAR / GOOD / EASY 都计入稳定性增长
                 updated.stability = self.next_recall_stability(
                     card.difficulty, card.stability, r_before, rating
                 )

@@ -110,31 +110,3 @@ def batch_tag(
             result.failed.append((qid, str(exc)))
         _progress(progress_callback, i + 1, total, f"已打标签 {i + 1}/{total}")
     return result
-
-
-def batch_classify(
-    db: Database,
-    question_ids: list[int] | None = None,
-    *,
-    apply: bool = True,
-    progress_callback: ProgressCallback | None = None,
-) -> BatchResult:
-    """批量自动归类（委托 apex-classifier）。
-
-    Returns:
-        :class:`BatchResult`（succeeded 为已归类题 id）。
-    """
-    result = BatchResult()
-    try:
-        from apex_classifier import batch_classify as _classify
-    except ImportError as exc:  # pragma: no cover
-        result.failed.append((-1, f"apex-classifier 不可用：{exc}"))
-        return result
-
-    items = _classify(db, question_ids, apply=apply, progress_callback=progress_callback)
-    for item in items:
-        if item.result.classification.category:
-            result.succeeded.append(item.question_id)
-        else:
-            result.failed.append((item.question_id, "无法确定分类"))
-    return result

@@ -73,8 +73,3 @@ class TestApexApp:
     def test_version_attr(self) -> None:
         assert ApexAppCls.version
 
-    def test_app_started_event(self, app: ApexApp) -> None:
-        fired = []
-        app.events.subscribe("app.started", lambda p: fired.append(p))
-        app.initialize()
-        assert len(fired) == 1

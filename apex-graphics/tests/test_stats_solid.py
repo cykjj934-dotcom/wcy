@@ -16,6 +16,7 @@ from apex_graphics import (
     plot_cylinder,
     plot_pyramid,
     plot_sphere,
+    plot_tetrahedron,
     scatter_plot,
     to_png,
 )
@@ -132,3 +133,63 @@ def test_sphere_volume() -> None:
 def test_sphere_bad() -> None:
     with pytest.raises(PlotError):
         plot_sphere(-1)
+
+
+# ---- 四面体/三棱锥 ----
+
+
+def test_tetrahedron_basic() -> None:
+    """基本四面体：四个顶点构成正四面体。"""
+    r = plot_tetrahedron([
+        (0, 0, 0), (2, 0, 0), (1, 1.732, 0), (1, 0.577, 1.414),
+    ])
+    assert r.meta["type"] == "tetrahedron"
+    assert len(r.meta["vertices"]) == 4
+    assert _ok(r)
+
+
+def test_tetrahedron_triangular_pyramid() -> None:
+    """三棱锥 P-ABC：PA⊥底面ABC，AB=AC=2，∠BAC=90°，PA=2。"""
+    # A为原点，AB沿x轴，AC沿y轴，PA沿z轴
+    r = plot_tetrahedron(
+        vertices=[
+            (0, 0, 2),  # P
+            (0, 0, 0),  # A
+            (2, 0, 0),  # B
+            (0, 2, 0),  # C
+        ],
+        labels=["P", "A", "B", "C"],
+        title="三棱锥 P−ABC",
+    )
+    assert r.meta["labels"] == ["P", "A", "B", "C"]
+    assert r.meta["type"] == "tetrahedron"
+    assert _ok(r)
+
+
+def test_tetrahedron_custom_edges() -> None:
+    """自定义边集：只画部分边。"""
+    r = plot_tetrahedron(
+        vertices=[(0, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 1)],
+        edges=[(0, 1), (0, 2), (0, 3), (1, 2)],
+        labels=["O", "X", "Y", "Z"],
+    )
+    assert len(r.meta["edges"]) == 4
+    assert _ok(r)
+
+
+def test_tetrahedron_bad_vertices() -> None:
+    """顶点数不为4应报错。"""
+    with pytest.raises(PlotError):
+        plot_tetrahedron([(0, 0, 0), (1, 0, 0)])
+
+
+def test_tetrahedron_with_highlights() -> None:
+    """高亮边和面。"""
+    r = plot_tetrahedron(
+        vertices=[(0, 0, 2), (0, 0, 0), (2, 0, 0), (0, 2, 0)],
+        labels=["P", "A", "B", "C"],
+        highlight_edges=[(0, 1)],  # PA 高亮（垂线）
+        highlight_faces=[3],  # 底面 ABC 高亮
+        title="三棱锥 P−ABC",
+    )
+    assert _ok(r)

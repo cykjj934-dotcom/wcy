@@ -47,4 +47,4 @@ __all__ = [
     "total_possible_xp",
 ]
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"  # v5.4: concept mastery achievements

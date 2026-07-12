@@ -2,14 +2,141 @@
 
 from __future__ import annotations
 
+import datetime as _dt
 from typing import Any
 
 from apex_db import Database
 
 from .util import safe_call
 
+# 高考固定在每年 6 月 7-8 日
+_GAOKAO_MONTH_DAY = (6, 7)
+# 年级 → 距离本学年高考的年数（"本学年高考"= 最近的下一个 6 月 7 日对应高三应届）
+_GRADE_OFFSET = {"高三": 0, "高二下": 1, "高二上": 1, "高一下": 2, "高一上": 2}
 
-def learning_analytics(db: Database, xp_goal: int = 100) -> dict[str, Any]:
+
+def auto_gaokao_year(grade: str | None) -> int:
+    """按年级推算高考年份：高三 → 最近的一届，高一 → 两届之后。"""
+    today = _dt.date.today()
+    # 6 月 8 日（含）前：本届高考在今年；之后新学年，下届在明年
+    base = today.year if (today.month, today.day) <= (6, 8) else today.year + 1
+    return base + _GRADE_OFFSET.get((grade or "高三").strip(), 0)
+
+
+def gaokao_countdown(db: Database, grade: str | None) -> dict[str, Any]:
+    """高考倒计时：用户设置优先（pref gaokao_year），否则按年级自动推算。"""
+    from . import user_settings
+
+    pref_year = int(user_settings.get_pref(db, "gaokao_year", 0) or 0)
+    auto_year = auto_gaokao_year(grade)
+    year = pref_year if pref_year >= _dt.date.today().year else auto_year
+    exam_date = _dt.date(year, *_GAOKAO_MONTH_DAY)
+    if exam_date < _dt.date.today():
+        # 设置的年份已过：滚到自动推算值，避免显示负数天
+        year = auto_year
+        exam_date = _dt.date(year, *_GAOKAO_MONTH_DAY)
+    return {
+        "year": year,
+        "date": exam_date.isoformat(),
+        "days_left": (exam_date - _dt.date.today()).days,
+        "is_auto": pref_year < _dt.date.today().year,
+    }
+
+
+def today_plan(db: Database) -> dict[str, Any]:
+    """结构化「今日学习计划」：回答"我现在该做什么"。
+
+    四个块（有则出，无则略）：到期复习 → 错题重练 → 薄弱专项 → 新题保量。
+    目标量与完成量全部来自真实数据（FSRS 到期数 / 今日作答记录），纯统计无 AI。
+    """
+    from apex_db.crud import memory as memory_crud
+
+    today_start = _dt.date.today().isoformat()
+    blocks: list[dict[str, Any]] = []
+
+    # 今日已做题目（按题目分类聚合，供各块 done 计数）
+    todays = safe_call(lambda: db.query_all(
+        "SELECT a.question_id, a.is_correct, q.category "
+        "FROM attempts a JOIN questions q ON q.id = a.question_id "
+        "WHERE a.created_at >= ?", (today_start,)), [])
+    done_total = len(todays)
+    done_qids = {r["question_id"] for r in todays}
+
+    # 1) 到期复习（FSRS）
+    due_count = safe_call(lambda: memory_crud.count_due(db), 0)
+    reviewed_today = safe_call(lambda: db.query_one(
+        "SELECT COUNT(*) AS c FROM memory_states WHERE last_review >= ?",
+        (today_start,))["c"], 0)
+    review_target = min(15, due_count + int(reviewed_today))
+    if review_target > 0:
+        blocks.append({
+            "key": "review", "icon": "📅", "title": "间隔复习",
+            "detail": f"{due_count} 道到期" if due_count else "今日到期已清空",
+            "target": review_target, "done": min(int(reviewed_today), review_target),
+            "page": "review",
+        })
+
+    # 2) 错题重练：错题中已到复习期的优先（IN 列表截断到 500，防参数超限）
+    mistake_ids: list[int] = safe_call(
+        lambda: __import__("apex_mistakes").mistake_question_ids(db), [])[:500]
+    due_mistakes = 0
+    if mistake_ids:
+        placeholders = ",".join("?" * len(mistake_ids))
+        now_iso = _dt.datetime.now().isoformat(timespec="seconds")
+        due_mistakes = safe_call(lambda: db.query_one(
+            f"SELECT COUNT(*) AS c FROM memory_states WHERE question_id IN ({placeholders}) "
+            "AND next_review IS NOT NULL AND next_review <= ?",
+            (*mistake_ids, now_iso))["c"], 0)
+    if mistake_ids:
+        target = min(5, max(int(due_mistakes), min(3, len(mistake_ids))))
+        done = len([q for q in done_qids if q in set(mistake_ids)])
+        blocks.append({
+            "key": "mistakes", "icon": "🩹", "title": "错题重练",
+            "detail": (f"{due_mistakes} 道错题已到重练期" if due_mistakes
+                       else f"错题本共 {len(mistake_ids)} 道"),
+            "target": target, "done": min(done, target),
+            "page": "practice", "mode": "weak",
+        })
+
+    # 3) 薄弱专项：优先级最高的薄弱模块
+    analytics = learning_analytics(db)
+    weakest = analytics.get("weakest")
+    if weakest:
+        done_weak = len([r for r in todays if r.get("category") == weakest])
+        blocks.append({
+            "key": "weak", "icon": "🎯", "title": f"薄弱专项 · {weakest}",
+            "detail": "正确率最低的模块，优先补强",
+            "target": 8, "done": min(done_weak, 8),
+            "page": "practice", "mode": "special", "category": weakest,
+        })
+
+    # 4) 新题保量
+    new_target = 5
+    blocks.append({
+        "key": "new", "icon": "🆕", "title": "新题拓展",
+        "detail": "接触没做过的题，保持进度",
+        "target": new_target, "done": min(done_total, new_target),
+        "page": "practice", "mode": "new",
+    })
+
+    total_target = sum(b["target"] for b in blocks)
+    total_done = sum(b["done"] for b in blocks)
+    return {
+        "date": _dt.date.today().isoformat(),
+        "blocks": blocks,
+        "total_target": total_target,
+        "total_done": total_done,
+        "all_done": total_target > 0 and total_done >= total_target,
+    }
+
+
+def learning_analytics(db: Database, xp_goal: int = 100, user_id: int | None = None) -> dict[str, Any]:
+    """仪表盘聚合数据。
+
+    user_id 为多用户预留参数：当前 schema（user_knowledge_states/user_ability）
+    是单用户口径、无 user_id 列，参数暂不参与查询；将来加列后在此处接 WHERE 过滤。
+    """
+    _ = user_id
     xp_goal = max(1, xp_goal)
     from apex_db.crud import gamify, questions as questions_crud
 
@@ -34,9 +161,11 @@ def learning_analytics(db: Database, xp_goal: int = 100) -> dict[str, Any]:
     modules = []
     for cat in set(weights) | set(stat):
         total, correct = stat.get(cat, (0, 0))
-        accuracy = (correct / total) if total else None
+        if total == 0:
+            continue  # 零尝试知识点没有正确率证据，不参与"薄弱模块"优先级排名
+        accuracy = correct / total
         weight = weights.get(cat, 0.5)
-        gap = 1.0 - (accuracy if accuracy is not None else 0.5)
+        gap = 1.0 - accuracy
         modules.append({
             "category": cat,
             "attempts": total,
@@ -57,11 +186,13 @@ def learning_analytics(db: Database, xp_goal: int = 100) -> dict[str, Any]:
     )
     causes = [{"type": r["t"], "count": int(r["c"])} for r in cause_rows]
 
+    # 只统计近 90 天：陈年老错题早已订正，不该永远霸榜
     top_rows = safe_call(
         lambda: db.query_all(
             "SELECT q.id AS id, q.content AS content, COUNT(*) AS wrong "
             "FROM attempts a JOIN questions q ON a.question_id = q.id "
-            "WHERE a.is_correct = 0 GROUP BY q.id ORDER BY wrong DESC LIMIT 5"
+            "WHERE a.is_correct = 0 AND a.created_at >= datetime('now', '-90 days') "
+            "GROUP BY q.id ORDER BY wrong DESC LIMIT 5"
         ),
         [],
     )

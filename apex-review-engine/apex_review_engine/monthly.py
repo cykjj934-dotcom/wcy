@@ -1,7 +1,7 @@
 """月复盘。
 
 每月生成：月度学习趋势、知识体系进展、薄弱点变化追踪、方法论沉淀、下月目标。
-结果持久化到 ``reviews`` 表（review_type='monthly'）。
+结果持久化到 ``reviews`` 表（review_type='monthly'）。纯统计模板生成。
 """
 
 from __future__ import annotations
@@ -11,8 +11,6 @@ from datetime import timedelta
 from apex_db import Database
 from apex_db.crud import reviews as reviews_crud
 from apex_db.models import Review
-from apex_deepseek import DeepSeekClient
-from apex_jobqueue import submit_job
 from apex_logger import get_logger
 
 from .methodology import extract_period_methodology
@@ -53,7 +51,6 @@ def generate_monthly_review(
     year: int,
     month: int,
     *,
-    client: DeepSeekClient | None = None,
     persist: bool = True,
 ) -> ReviewResult:
     """生成某月复盘。
@@ -62,7 +59,6 @@ def generate_monthly_review(
         db: 数据库。
         year: 年份。
         month: 月份 1-12。
-        client: 可选 DeepSeek 客户端。
         persist: 是否持久化并更新月度快照。
 
     Returns:
@@ -78,11 +74,9 @@ def generate_monthly_review(
     overview = compute_overview(db, period)
     trend = _weekly_trend(db, period)
     mastery_changes = compute_mastery_changes(db, prev, curr) if prev else []
-    methodology = extract_period_methodology(db, period, client=client)
+    methodology = extract_period_methodology(db, period)
     pushes = push_for_weak_points(db, top=8)
-    handbook = generate_handbook(
-        db, period, client=client, prev_snapshot=prev, curr_snapshot=curr
-    )
+    handbook = generate_handbook(db, period, prev_snapshot=prev, curr_snapshot=curr)
 
     next_focus = [
         f"下月主攻薄弱点：{p.name}" for p in pushes[:3]
@@ -116,18 +110,3 @@ def get_monthly_history(db: Database, *, limit: int | None = None) -> list[Revie
 def latest_monthly(db: Database) -> Review | None:
     """最近一次月复盘。"""
     return reviews_crud.latest(db, "monthly")
-
-
-def submit_monthly_job(db: Database, year: int, month: int) -> str:
-    """把月复盘生成提交到 apex-jobqueue 异步执行，返回 job_id。"""
-
-    def _task(progress_callback=None) -> dict:  # type: ignore[no-untyped-def]
-        if progress_callback:
-            progress_callback(30, "汇总本月数据...")
-        result = generate_monthly_review(db, year, month)
-        if progress_callback:
-            progress_callback(100, "完成")
-        return {"review_id": result.review_id, "label": result.period.label,
-                "total": result.overview.total}
-
-    return submit_job("monthly_review", _task)

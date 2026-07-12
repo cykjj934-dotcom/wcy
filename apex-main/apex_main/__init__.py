@@ -19,7 +19,6 @@
 from __future__ import annotations
 
 from .app import ApexApp
-from .events import Events, EventBus
 from .exceptions import (
     AppError,
     InitializationError,
@@ -44,8 +43,6 @@ __all__ = [
     "AppError",
     "AppInitializer",
     "ApexApp",
-    "Events",
-    "EventBus",
     "HealthStatus",
     "InitResult",
     "InitializationError",

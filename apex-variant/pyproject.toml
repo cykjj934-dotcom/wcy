@@ -7,8 +7,6 @@ readme = "README.md"
 dependencies = [
     "apex-db",
     "apex-math",
-    "apex-deepseek",
-    "apex-jobqueue",
     "apex-logger",
 ]
 

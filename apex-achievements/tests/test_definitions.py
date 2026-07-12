@@ -1,4 +1,4 @@
-"""成就定义与奖励测试。"""
+"""成就定义与奖励测试（精简版：12 个成就）。"""
 
 from __future__ import annotations
 
@@ -15,8 +15,8 @@ from apex_achievements import (
 )
 
 
-def test_at_least_30_achievements() -> None:
-    assert len(ACHIEVEMENTS) >= 30  # 验收：≥ 30 个成就
+def test_at_least_10_achievements() -> None:
+    assert len(ACHIEVEMENTS) >= 10  # 精简后保留 12 个
 
 
 def test_unique_keys_and_names() -> None:
@@ -33,8 +33,8 @@ def test_all_rarities_present() -> None:
 
 def test_categories_present() -> None:
     cats = {a.category for a in ACHIEVEMENTS}
-    # 至少覆盖规格要求的几大类
-    assert {"连胜", "题量", "分类精通", "质量", "探索", "稀有"} <= cats
+    # 精简后覆盖 4 大里程碑类别
+    assert {"题量", "成长", "连胜", "探索"} <= cats
 
 
 def test_reward_for() -> None:
@@ -46,9 +46,9 @@ def test_reward_for() -> None:
 
 
 def test_xp_reward_property() -> None:
-    streak3 = get_definition("streak_3")
-    assert streak3.xp_reward == 10  # common
-    assert get_definition("streak_365").xp_reward == 1000  # legendary
+    streak7 = get_definition("streak_7")
+    assert streak7.xp_reward == 50  # rare
+    assert get_definition("streak_100").xp_reward == 1000  # legendary
 
 
 def test_get_definition_missing() -> None:
@@ -58,7 +58,7 @@ def test_get_definition_missing() -> None:
 def test_by_category() -> None:
     grouped = by_category()
     assert "连胜" in grouped
-    assert len(grouped["连胜"]) == 5
+    assert len(grouped["连胜"]) == 3  # 7/30/100 天
 
 
 def test_total_possible_xp() -> None:
@@ -69,7 +69,7 @@ def test_total_possible_xp() -> None:
 def test_all_achievements_copy() -> None:
     a = all_achievements()
     a.clear()
-    assert len(ACHIEVEMENTS) >= 30  # 原列表不受影响
+    assert len(ACHIEVEMENTS) >= 10  # 原列表不受影响
 
 
 def test_thresholds_positive() -> None:

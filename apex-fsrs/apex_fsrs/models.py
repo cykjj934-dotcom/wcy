@@ -7,25 +7,30 @@ from enum import Enum, IntEnum
 
 
 class Rating(IntEnum):
-    """四级评分（FSRS 标准）。
+    """五级评分（FSRS 标准 + familiar 扩展）。
 
-    与 UI 的「黑/红/橙/绿」四色一一对应：
-    AGAIN(完全忘记/黑)、HARD(犹豫/红)、GOOD(答对/橙)、EASY(轻松/绿)。
+    与 UI 四色 + 熟悉按钮一一对应：
+    AGAIN(完全忘记/黑)、HARD(犹豫/红)、FAMILIAR(熟悉但未完全掌握/蓝)、
+    GOOD(答对/橙)、EASY(轻松/绿)。
+
+    FAMILIAR 等价于第二次评分（类似 Good），但稳定性增益略低，
+    适用于"我能看懂但还没完全记住"的场景。
     """
 
     AGAIN = 1
     HARD = 2
-    GOOD = 3
-    EASY = 4
+    FAMILIAR = 3
+    GOOD = 4
+    EASY = 5
 
     @classmethod
     def from_score(cls, score: int) -> "Rating":
-        """把 0-3 分（完全忘记/有印象/犹豫答对/轻松答对）映射为 Rating。"""
-        mapping = {0: cls.AGAIN, 1: cls.HARD, 2: cls.GOOD, 3: cls.EASY}
+        """把 0-4 分（完全忘记/有印象/熟悉/犹豫答对/轻松答对）映射为 Rating。"""
+        mapping = {0: cls.AGAIN, 1: cls.HARD, 2: cls.FAMILIAR, 3: cls.GOOD, 4: cls.EASY}
         if score not in mapping:
             from .exceptions import InvalidRatingError
 
-            raise InvalidRatingError(f"评分必须是 0-3，得到 {score}。")
+            raise InvalidRatingError(f"评分必须是 0-4，得到 {score}。")
         return mapping[score]
 
 

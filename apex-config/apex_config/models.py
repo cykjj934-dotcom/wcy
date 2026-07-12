@@ -43,11 +43,17 @@ HOT_UPDATABLE_FIELDS: frozenset[str] = frozenset(
         "ollama_model",
         "ollama_timeout",
         "prefer_local_model",
+        # API 混合方案：开关、模型、预算、溢出阈值可热更新。
+        "api_enabled",
+        "api_provider",
+        "api_model",
+        "api_monthly_budget",
+        "api_overflow_threshold",
     }
 )
 
 # 打印/序列化时需要脱敏的敏感字段。
-SENSITIVE_FIELDS: frozenset[str] = frozenset({"deepseek_api_key"})
+SENSITIVE_FIELDS: frozenset[str] = frozenset({"deepseek_api_key", "api_key"})
 
 _DEFAULT_DATA_DIR = Path.home() / ".apex"
 
@@ -81,11 +87,20 @@ class AppConfig(BaseModel):
     deepseek_max_retries: int = Field(default=3, ge=0)
     deepseek_enable_thinking: bool = True  # 强制开启思维链
 
+    # ---- API 混合方案（可选外部 API 溢出）----
+    api_enabled: bool = False                # 默认关闭，用户可选开启
+    api_provider: str = "deepseek"           # deepseek / openai / claude
+    api_key: str = ""                        # API 密钥
+    api_base_url: str = ""                   # 自定义 API 地址（可选）
+    api_model: str = ""                      # API 模型名（如 deepseek-reasoner）
+    api_monthly_budget: float = Field(default=200.0, ge=0)  # 月预算上限（元）
+    api_overflow_threshold: int = Field(default=2, ge=0)    # 本地排队超过 N 个时溢出到 API
+
     # ---- 本地模型（Ollama）----
     ollama_base_url: str = "http://localhost:11434"
-    ollama_model: str = "deepseek-r1:8b"  # 默认使用推理能力更强的 R1 8B 蒸馏模型
+    ollama_model: str = "qwen2.5-math:7b"  # 默认主力：Qwen2.5 Math 7B，数学中文双强，高性价比
     ollama_timeout: int = Field(default=120, ge=10)
-    prefer_local_model: bool = False  # 配置了 API Key 时，难题优先云端保证质量；未配置时自动降级本地
+    prefer_local_model: bool = True  # v5 架构：AI 推理全部走本地 Ollama，无外部 API
 
     # ---- 成本控制 ----
     daily_api_budget: float = Field(default=2.0, ge=0)

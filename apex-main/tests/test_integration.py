@@ -7,7 +7,7 @@ import pytest
 from apex_config import AppConfig
 from apex_db import Database, migrate
 
-from apex_main import AppContext, EventBus, Events, SUBSYSTEMS
+from apex_main import AppContext, SUBSYSTEMS
 from apex_main.cli import build_parser, cmd_backup, cmd_doctor, cmd_init, cmd_version, main
 
 
@@ -27,71 +27,14 @@ class TestAppContext:
         ctx.db.close()
 
     def test_subsystems(self) -> None:
-        assert "apex_io" in SUBSYSTEMS and "apex_review_engine" in SUBSYSTEMS
-        assert len(SUBSYSTEMS) >= 30
+        assert "apex_ollama" in SUBSYSTEMS and "apex_review_engine" in SUBSYSTEMS
+        assert len(SUBSYSTEMS) >= 20
 
     def test_db_failure(self, ctx: AppContext) -> None:
         ctx.db.close()
         status = ctx.health_check()
         assert not status.database_ok
 
-
-class TestEventBus:
-    def test_subscribe_publish(self) -> None:
-        bus = EventBus()
-        received = []
-        bus.subscribe("e", received.append)
-        assert bus.publish("e", 7) == 1
-        assert received == [7]
-
-    def test_unsubscribe_via_return(self) -> None:
-        bus = EventBus()
-        got = []
-        unsub = bus.subscribe("e", got.append)
-        unsub()
-        assert bus.publish("e", 1) == 0
-
-    def test_unsubscribe_method(self) -> None:
-        bus = EventBus()
-        handler = lambda p: None  # noqa: E731
-        bus.subscribe("e", handler)
-        assert bus.unsubscribe("e", handler) is True
-        assert bus.unsubscribe("e", handler) is False
-
-    def test_once(self) -> None:
-        bus = EventBus()
-        count = []
-        bus.once("e", lambda p: count.append(1))
-        bus.publish("e")
-        bus.publish("e")
-        assert len(count) == 1
-
-    def test_handler_isolation(self) -> None:
-        bus = EventBus()
-        ok = []
-        bus.subscribe("e", lambda p: (_ for _ in ()).throw(ValueError("boom")))
-        bus.subscribe("e", lambda p: ok.append(1))
-        # 第一个抛异常不影响第二个；publish 返回成功数。
-        assert bus.publish("e") == 1
-        assert ok == [1]
-
-    def test_handler_count_and_clear(self) -> None:
-        bus = EventBus()
-        bus.subscribe("a", lambda p: None)
-        bus.subscribe("a", lambda p: None)
-        assert bus.handler_count("a") == 2
-        bus.clear("a")
-        assert bus.handler_count("a") == 0
-
-    def test_clear_all(self) -> None:
-        bus = EventBus()
-        bus.subscribe("a", lambda p: None)
-        bus.subscribe("b", lambda p: None)
-        bus.clear()
-        assert bus.handler_count("a") == 0 and bus.handler_count("b") == 0
-
-    def test_events_constants(self) -> None:
-        assert Events.APP_STARTED == "app.started"
 
 
 class TestCLI:

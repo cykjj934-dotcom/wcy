@@ -29,7 +29,7 @@ from apex_web.api.routes import router as api_router
 _logger = get_logger("apex.web")
 
 
-# ── Warmup ────────────────────────────────────────────────────────
+# ── Warmup & Background Tasks ─────────────────────────────────────
 def _warmup_model() -> None:
     try:
         from apex_web.core.cockpit import get_airouter
@@ -39,17 +39,50 @@ def _warmup_model() -> None:
         _logger.info("本地模型预热跳过：%s", exc)
 
 
+def _auto_generate_all_missing_figures() -> None:
+    try:
+        from apex_web.api.context import get_main_db
+        from apex_web.core.courses import auto_generate_question_figure
+        db = get_main_db()
+        # 找出所有包含 "如图/如右图/如下图/如上图/见图/图中/如图所示" 的题目，且目前没有配图的
+        rows = db.query_all(
+            "SELECT id, content FROM questions "
+            "WHERE (content LIKE '%如图%' OR content LIKE '%如右图%' OR content LIKE '%如下图%' "
+            "OR content LIKE '%如上图%' OR content LIKE '%见图%' OR content LIKE '%图中%' "
+            "OR content LIKE '%如图所示%') "
+            "AND id NOT IN (SELECT question_id FROM question_figures) LIMIT 1000"
+        )
+        if not rows:
+            return
+        _logger.info("发现 %d 道可能需配图但无图的题目，启动后台自动生成…", len(rows))
+        success_count = 0
+        for r in rows:
+            if auto_generate_question_figure(db, r["id"], r["content"]):
+                success_count += 1
+        if success_count > 0:
+            _logger.info("后台自动生成配图完成，成功绘制了 %d 张图形", success_count)
+    except Exception as exc:  # noqa: BLE001
+        _logger.warning("后台生成配图出现异常：%s", exc)
+
+
 # ── Lifespan ──────────────────────────────────────────────────────
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     _logger.info("Apex Web v5 启动中…")
     # 使用 context.py 的锁保护初始化，避免与 get_context() 竞争
-    from apex_web.api.context import get_context, set_app, _app
+    from apex_web.api.context import get_context, get_main_db, set_app, _app
     if _app is None:
         apex = ApexApp()
         apex.initialize()
         set_app(apex)
+    # 内容库增量建表（课程/留言/笔记/配图/账号）——只能在主库上执行，
+    # 学生连接上建表会遮蔽 ATTACH 的共享表（见 core/courses.py 注释）
+    from apex_web.core.auth import ensure_schema as ensure_auth_schema
+    from apex_web.core.courses import ensure_content_schema
+    ensure_content_schema(get_main_db())
+    ensure_auth_schema(get_main_db())
     threading.Thread(target=_warmup_model, name="apex-warmup", daemon=True).start()
+    threading.Thread(target=_auto_generate_all_missing_figures, name="apex-figures-generation", daemon=True).start()
     yield
     if _app is not None:
         _app.shutdown()
@@ -57,7 +90,7 @@ async def lifespan(app: FastAPI):
 
 # ── App ───────────────────────────────────────────────────────────
 app = FastAPI(
-    title="Project Apex v5",
+    title="Project Apex · 数学满分引擎",
     version=__version__,
     description="深度学习知识引擎 · 数学满分系统",
     lifespan=lifespan,
@@ -79,24 +112,27 @@ app.add_middleware(
 @app.middleware("http")
 async def add_security_headers(request, call_next):
     response = await call_next(request)
-    # CSP: 单文件 SPA 需要内联脚本，使用 'unsafe-inline' 但限制其他来源
+    # CSP：允许 KaTeX 字体（data: URI）、CDN 资源、内联脚本。
+    # 已移除 'unsafe-eval'（单文件 SPA 不使用 eval/new Function，留着只会放大 XSS 面）。
+    # 保留 'unsafe-inline'：SPA 全部脚本内联在 index.html；不要引入 nonce——
+    # script-src 里出现 nonce 会让浏览器忽略 'unsafe-inline'，未注入 nonce 的内联脚本会全部被拦。
+    # 浏览器所有请求（含 AI）都只打到本站 API，Ollama 仅由服务端访问，connect-src 收紧为 'self'。
     response.headers["Content-Security-Policy"] = (
         "default-src 'self'; "
         "script-src 'self' https://cdn.jsdelivr.net https://cdnjs.cloudflare.com 'unsafe-inline'; "
-        "style-src 'self' 'unsafe-inline'; "
-        "img-src 'self' data: https:; "
-        "font-src 'self'; "
-        "connect-src 'self' http://localhost:11434; "
+        "style-src 'self' https://cdn.jsdelivr.net 'unsafe-inline'; "
+        "img-src 'self' data: blob: https:; "
+        "media-src 'self' blob:; "
+        "font-src 'self' data: https://cdn.jsdelivr.net; "
+        "connect-src 'self'; "
         "frame-src 'none'; "
         "object-src 'none'; "
         "base-uri 'self'; "
         "form-action 'self'; "
-        "frame-ancestors 'none'; "
-        "upgrade-insecure-requests"
+        "frame-ancestors 'none'"
     )
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
-    response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
     response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
     return response
 
@@ -129,8 +165,8 @@ def health() -> dict[str, Any]:
         hr = airouter.health_report()
         result["ai"] = {
             "ollama_available": hr.get("ollama_available"),
-            "deepseek_configured": hr.get("has_deepseek_key"),
             "workhorse": hr.get("workhorse_model"),
+            "workhorse_ready": hr.get("workhorse_ready"),
         }
     except Exception as exc:
         result["ai"] = {"status": "error", "detail": str(exc)[:200]}
@@ -152,5 +188,31 @@ def _load_html() -> str:
 
 
 @app.get("/", response_class=HTMLResponse)
-def index():
+@app.get("/{full_path:path}", response_class=HTMLResponse)
+async def index(full_path: str = ""):
+    """SPA catch-all：所有非 API 路径返回 index.html，由前端路由接管。"""
+    # 排除 /api/ 路径和 /static/ 路径
+    if full_path.startswith("api/"):
+        from fastapi.responses import JSONResponse
+        return JSONResponse({"detail": "Not Found"}, status_code=404)
+    if full_path.startswith("static/"):
+        from pathlib import Path
+
+        from fastapi.responses import JSONResponse
+
+        static_root = Path(os.path.join(os.path.dirname(__file__), "..", "static")).resolve()
+        try:
+            resolved = (static_root / full_path.removeprefix("static/")).resolve()
+        except (OSError, ValueError):
+            return JSONResponse({"detail": "Not Found"}, status_code=404)
+        # 路径遍历防护：解析后的真实路径必须仍在 static 目录内
+        if not resolved.is_relative_to(static_root) or not resolved.is_file():
+            return JSONResponse({"detail": "Not Found"}, status_code=404)
+        from fastapi.responses import FileResponse
+        media_type = None
+        if resolved.suffix == ".js":
+            media_type = "application/javascript; charset=utf-8"
+        elif resolved.suffix == ".css":
+            media_type = "text/css; charset=utf-8"
+        return FileResponse(resolved, media_type=media_type)
     return _load_html()

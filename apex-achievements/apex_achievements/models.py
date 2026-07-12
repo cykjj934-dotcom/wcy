@@ -33,13 +33,22 @@ class AchievementDef:
     description: str
     icon: str
     rarity: Rarity
-    category: str  # 展示分组：连胜/题量/分类精通/质量/探索/稀有
+    category: str  # 展示分组：连胜/题量/分类精通/质量/探索/稀有/概念掌握
     metric: str  # 在 context 中比较的指标键
     threshold: float
 
     @property
     def xp_reward(self) -> int:
-        return RARITY_XP[self.rarity]
+        # 概念掌握类成就使用自定义 XP（见 definitions.py 中的 XP_OVERRIDE）
+        return XP_OVERRIDE.get(self.key, RARITY_XP[self.rarity])
+
+
+# 自定义 XP 覆盖（概念掌握类不使用稀有度默认值）
+XP_OVERRIDE: dict[str, int] = {
+    "mastery_5": 50,
+    "mastery_15": 150,
+    "mastery_30": 300,
+}
 
 
 @dataclass(slots=True)

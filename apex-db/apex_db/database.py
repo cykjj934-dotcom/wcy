@@ -20,7 +20,8 @@ from .exceptions import ConnectionError_, IntegrityCheckError, TransactionError
 
 # 当前 schema 版本；新增/修改表结构时递增，并在 migration.py 注册迁移。
 # v2：修复遗留库 memory_states.last_review/next_review 的旧 NOT NULL 约束。
-CURRENT_SCHEMA_VERSION = 2
+# v3：questions 增加题型体系（question_type/options），支持高考单选/多选题。
+CURRENT_SCHEMA_VERSION = 3
 
 
 def _default_db_path() -> Path:
@@ -69,7 +70,9 @@ SCHEMA_STATEMENTS: tuple[str, ...] = (
         updated_at TEXT NOT NULL,
         last_reviewed_at TEXT,
         review_count INTEGER NOT NULL DEFAULT 0,
-        correct_count INTEGER NOT NULL DEFAULT 0
+        correct_count INTEGER NOT NULL DEFAULT 0,
+        question_type TEXT NOT NULL DEFAULT 'fill',
+        options TEXT NOT NULL DEFAULT '[]'
     )
     """,
     """

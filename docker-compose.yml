@@ -1,0 +1,21 @@
+services:
+  apex:
+    build: .
+    container_name: apex
+    restart: unless-stopped
+    ports:
+      - "7860:7860"
+    volumes:
+      - apex-data:/data
+    environment:
+      # 允许跨域的来源（同域 Nginx 反代部署保持默认即可；多个用英文逗号分隔）
+      - APEX_CORS_ORIGINS=${APEX_CORS_ORIGINS:-http://localhost:7860}
+      # AI 推理走宿主机 Ollama（容器内不装 Ollama；宿主机需 ollama pull qwen3:30b-a3b）
+      - OLLAMA_BASE_URL=${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+      - OLLAMA_MODEL=${OLLAMA_MODEL:-qwen3:30b-a3b}
+    extra_hosts:
+      # Linux 上让 host.docker.internal 指向宿主机网关
+      - "host.docker.internal:host-gateway"
+
+volumes:
+  apex-data:

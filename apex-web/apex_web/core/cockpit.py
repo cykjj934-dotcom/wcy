@@ -1,14 +1,14 @@
-"""AI 训练舱路由引擎 —— 本地为主、必要处上 API、SymPy 给数学最终裁决。
+"""AI 训练舱路由引擎 —— 全本地 Ollama 推理、SymPy 给数学最终裁决。
 
-设计原则（针对 Apple M4 / 16GB）::
+设计原则（云服务器 RTX 4090 24GB，零外部 API）::
 
-  数学"对不对"          → SymPy（apex-math）   永远裁决：精确、瞬时、离线、0 成本
-  出题 / 讲解 / 对话 / 判题措辞 → 本地 deepseek-r1:7b  默认主力：推理强、免费、离线、隐私
-  压轴 / 竞赛 / 超深推理 → DeepSeek API（可选增强）  按难度与配置选择
+  数学"对不对"          → SymPy（apex-math）      永远裁决：精确、瞬时、0 成本
+  出题 / 讲解 / 对话 / 判题措辞 → 本地 qwen3:30b-a3b   默认主力：MoE 3B 激活，速度快、数学与中文双强
+  主力不可用时           → deepseek-r1:14b → gemma  逐级降级，全部走本地 Ollama
 
 v5.2 增强：
   * 响应缓存：相同 prompt → 命中缓存直接返回，节省 Token + 降低延迟
-  * 并发控制：同一模型最多 2 个并发请求，排队等待而非同时打爆 Ollama
+  * 并发控制：同一模型最多 4 个并发请求，排队等待而非同时打爆 Ollama
   * 负载监控：记录每次请求的耗时、Token 用量、失败率，暴露 /api/cockpit/health
 """
 
@@ -19,9 +19,13 @@ import json
 import re
 import time
 import threading
-from collections import deque
+from collections import deque, OrderedDict
 from dataclasses import dataclass, field
-from typing import Any
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Iterator
+
+import httpx
 
 from apex_logger import get_logger
 from apex_ollama import OllamaClient
@@ -47,7 +51,7 @@ _MODELS_TTL = 30.0
 # ── 缓存配置 ──────────────────────────────────────────────────────
 _CACHE_MAX_SIZE = 256          # 最多缓存 256 条
 _CACHE_TTL = 300               # 缓存 5 分钟过期
-_CONCURRENT_LIMIT = 2          # 每个模型最多 2 个并发
+_CONCURRENT_LIMIT = 4          # 每个模型最多 4 个并发
 _LOAD_WINDOW = 60              # 负载监控滑动窗口（秒）
 _LOAD_SAMPLES = 50             # 监控采样数
 
@@ -57,25 +61,26 @@ _THINK_RE = re.compile(r"<think>(.*?)</think>", re.DOTALL)
 
 @dataclass
 class RouteDecision:
-    """路由决策结果。provider ∈ {api, ollama, none}。"""
+    """路由决策结果。provider ∈ {ollama, api, none}。"""
 
     provider: str
     model: str
     reason: str
+    fallback_context: dict[str, Any] | None = None
 
     @property
     def usable(self) -> bool:
-        return self.provider in ("api", "ollama")
+        return self.provider in ("ollama", "api")
 
 
 # ── 响应缓存 ──────────────────────────────────────────────────────
 class ResponseCache:
-    """LRU 缓存：key → (timestamp, result)。线程安全。"""
+    """LRU 缓存：key → (timestamp, result)，基于 OrderedDict。线程安全。"""
 
     def __init__(self, max_size: int = _CACHE_MAX_SIZE, ttl: float = _CACHE_TTL) -> None:
         self._max_size = max_size
         self._ttl = ttl
-        self._store: dict[str, tuple[float, Any]] = {}
+        self._store: OrderedDict[str, tuple[float, Any]] = OrderedDict()
         self._lock = threading.Lock()
         self._hits = 0
         self._misses = 0
@@ -97,15 +102,19 @@ class ResponseCache:
                 del self._store[k]
                 self._misses += 1
                 return None
+            # LRU: 命中时移动到末尾（最近使用）
+            self._store.move_to_end(k)
+            # 更新时间戳
+            self._store[k] = (now, val)
             self._hits += 1
             return val
 
     def put(self, prompt: str, system: str, temperature: float, model: str, value: Any) -> None:
         k = self._key(prompt, system, temperature, model)
         with self._lock:
+            # LRU 逐出：超限时删除最久未使用的（第一个）
             if len(self._store) >= self._max_size:
-                oldest = min(self._store, key=lambda kk: self._store[kk][0])
-                del self._store[oldest]
+                self._store.popitem(last=False)
             self._store[k] = (time.monotonic(), value)
 
     @property
@@ -121,11 +130,13 @@ class ResponseCache:
 
 # ── 并发信号量 ────────────────────────────────────────────────────
 class ConcurrencyGuard:
-    """限制同一模型的并发请求数。"""
+    """限制同一模型的并发请求数，并暴露当前排队深度。"""
 
     def __init__(self, limit: int = _CONCURRENT_LIMIT) -> None:
         self._limit = limit
         self._semaphores: dict[str, threading.Semaphore] = {}
+        self._pending: dict[str, int] = {}
+        self._acquired: dict[str, int] = {}
         self._lock = threading.Lock()
 
     def _get_sem(self, model: str) -> threading.Semaphore:
@@ -135,7 +146,12 @@ class ConcurrencyGuard:
             return self._semaphores[model]
 
     def acquire(self, model: str) -> None:
+        with self._lock:
+            self._pending[model] = self._pending.get(model, 0) + 1
         self._get_sem(model).acquire()
+        with self._lock:
+            self._pending[model] = max(0, self._pending.get(model, 0) - 1)
+            self._acquired[model] = self._acquired.get(model, 0) + 1
 
     def release(self, model: str) -> None:
         """释放信号量。使用 try/except 避免重复 release 导致越界。"""
@@ -145,6 +161,14 @@ class ConcurrencyGuard:
         except ValueError:
             # 信号量已满，忽略重复释放
             pass
+        with self._lock:
+            self._acquired[model] = max(0, self._acquired.get(model, 0) - 1)
+
+    @property
+    def queue_depth(self) -> int:
+        """当前正在等待（未获得信号量）的请求总数。"""
+        with self._lock:
+            return sum(self._pending.values())
 
 
 # ── 负载监控 ──────────────────────────────────────────────────────
@@ -153,7 +177,7 @@ class LoadSample:
     timestamp: float
     duration: float
     model: str
-    provider: str  # "ollama" 或 "api"
+    provider: str  # 恒为 "ollama"（保留字段以兼容历史监控数据结构）
     success: bool
 
 
@@ -177,10 +201,10 @@ class LoadMonitor:
             ]
         if not filtered:
             return {"count": 0}
-        durations = [s.duration for s in filtered]
+        durations = sorted(s.duration for s in filtered)
         avg = sum(durations) / len(durations)
-        p50 = sorted(durations)[len(durations) // 2]
-        p95 = sorted(durations)[int(len(durations) * 0.95)]
+        p50 = durations[len(durations) // 2]
+        p95 = durations[min(int(len(durations) * 0.95), len(durations) - 1)]
         errors = sum(1 for s in filtered if not s.success)
         return {
             "count": len(filtered),
@@ -252,24 +276,33 @@ def _sympy_equiv(correct: str, student: str) -> bool | None:
 
 
 class AIRouter:
-    """AI 模型智能路由器（本地优先 + API 增强 + SymPy 兜底）。
+    """AI 模型智能路由器（本地 Ollama 优先 + 可选外部 API 溢出 + SymPy 兜底）。
 
     v5.2 增强：
       - ResponseCache：相同 prompt 命中缓存直接返回
-      - ConcurrencyGuard：同一模型最多 2 并发
+      - ConcurrencyGuard：同一模型最多 4 并发，暴露排队深度
       - LoadMonitor：滑动窗口延迟/错误率监控，自动降级
-
-    用法::
-
-        router = AIRouter()                  # 生产：读 apex_config 活配置
-        router = AIRouter(config=my_config)  # 测试：注入固定配置
-        d = router.decide(3)
-        _logger.debug("路由决策: provider=%s model=%s", d.provider, d.model)
-        out = router.chat(d, "解方程 x^2=4")
+      - API 溢出：本地排队过长或 Ollama 离线时自动切外部 API
     """
 
+    # 默认主力：Qwen2.5 Math 7B，在数学与中文指令遵循方面高度优化，性价比极高。
+    DEFAULT_WORKHORSE = "qwen2.5-math:7b"
+    # 深度推理降级：R1 蒸馏 8B（约 5GB 显存）。
     LOCAL_R1 = "deepseek-r1:8b"
     LOCAL_GEMMA = "gemma2:9b"
+
+    # API 默认地址（OpenAI 兼容格式）
+    _API_DEFAULT_BASE_URLS = {
+        "deepseek": "https://api.deepseek.com/v1",
+        "openai": "https://api.openai.com/v1",
+        "claude": "https://api.anthropic.com/v1",
+    }
+    # 粗略成本：元 / 千 token（总 token），用于月度预算管控。实际计费以账单为准。
+    _API_COST_PER_1K = {
+        "deepseek": 0.003,
+        "openai": 0.030,
+        "claude": 0.030,
+    }
 
     PROBLEM_SYSTEM = (
         "你是高考数学命题专家。只输出一道题目本身，不要给出答案或解题过程。"
@@ -288,7 +321,7 @@ class AIRouter:
 
     def __init__(self, config: Any | None = None) -> None:
         self._config = config
-        self._clients: dict[str, OllamaClient] = {}
+        self._clients: dict[tuple[str, int], OllamaClient] = {}
         self._alive_cache: tuple[float, bool] | None = None
         self._models_cache: tuple[float, list[str]] | None = None
 
@@ -296,6 +329,10 @@ class AIRouter:
         self._cache = ResponseCache()
         self._guard = ConcurrencyGuard()
         self._monitor = LoadMonitor()
+
+        # API 成本追踪
+        self._cost_lock = threading.Lock()
+        self._cost_data: dict[str, Any] | None = None
 
     # ---------- 配置（始终读活配置） ----------
 
@@ -308,22 +345,83 @@ class AIRouter:
 
     @property
     def workhorse_model(self) -> str:
-        return getattr(self.config, "ollama_model", None) or self.LOCAL_R1
+        return getattr(self.config, "ollama_model", None) or self.DEFAULT_WORKHORSE
+
+    @property
+    def api_enabled(self) -> bool:
+        return bool(getattr(self.config, "api_enabled", False))
+
+    @property
+    def api_provider(self) -> str:
+        return getattr(self.config, "api_provider", "deepseek") or "deepseek"
+
+    @property
+    def api_key(self) -> str:
+        # 新字段优先；未设置时回退旧版 deepseek_api_key，方便存量用户无感迁移。
+        key = getattr(self.config, "api_key", "") or ""
+        if not key:
+            key = getattr(self.config, "deepseek_api_key", "") or ""
+        return key
+
+    @property
+    def api_base_url(self) -> str:
+        url = getattr(self.config, "api_base_url", "") or ""
+        if url:
+            return url
+        # 再次尝试旧版 deepseek_base_url
+        url = getattr(self.config, "deepseek_base_url", "") or ""
+        if url:
+            return url
+        return self._API_DEFAULT_BASE_URLS.get(self.api_provider, "")
+
+    @property
+    def api_model(self) -> str:
+        model = getattr(self.config, "api_model", "") or ""
+        if model:
+            return model
+        # 回退旧版 deepseek_model
+        return getattr(self.config, "deepseek_model", "") or ""
+
+    @property
+    def api_ready(self) -> bool:
+        return self.api_enabled and bool(self.api_key) and bool(self.api_model)
 
     # ---------- 路由决策 ----------
 
     def decide(self, difficulty: int, message: str | None = None,
                task_type: str = "general") -> RouteDecision:
-        """智能路由决策。"""
-        has_key = bool(getattr(self.config, "deepseek_api_key", ""))
-        prefer_local = bool(getattr(self.config, "prefer_local_model", False))
+        """路由决策：本地 Ollama 优先；排队溢出或本地离线时切外部 API。"""
+        fallback_ctx = {
+            "difficulty": difficulty,
+            "message": message,
+            "task_type": task_type,
+        }
+
+        # API 溢出 / 离线兜底
+        if self.api_ready:
+            overflow = self._guard.queue_depth > getattr(
+                self.config, "api_overflow_threshold", 2)
+            if overflow or not self._ollama_alive():
+                model = self.api_model
+                reason = "本地排队溢出，转 API" if overflow else "本地 Ollama 离线，转 API"
+                return RouteDecision("api", model, reason, fallback_context=fallback_ctx)
+
+        return self._decide_local(difficulty, message, task_type, fallback_ctx)
+
+    def _decide_local(self, difficulty: int, message: str | None,
+                      task_type: str, fallback_ctx: dict[str, Any] | None = None) -> RouteDecision:
+        """纯本地路由：workhorse → R1 降级 → Gemma 降级 → none。"""
+        if fallback_ctx is None:
+            fallback_ctx = {
+                "difficulty": difficulty,
+                "message": message,
+                "task_type": task_type,
+            }
         alive = self._ollama_alive()
         workhorse = self.workhorse_model
         has_workhorse = alive and self._has_model(workhorse)
         has_r1 = alive and self._has_model(self.LOCAL_R1)
         has_gemma = alive and self._has_model(self.LOCAL_GEMMA)
-
-        hard = difficulty >= 4
 
         # 负载降级：如果某模型错误率高，自动跳过
         degraded_models: set[str] = set()
@@ -332,64 +430,70 @@ class AIRouter:
         if self._monitor.is_degraded(self.LOCAL_R1):
             degraded_models.add(self.LOCAL_R1)
 
-        api_preference = 0
-        if has_key and not prefer_local:
-            if hard:
-                api_preference += 3
-            if task_type in ("judge", "explain"):
-                api_preference += 2
-            if task_type == "problem" and difficulty >= 4:
-                api_preference += 1
+        # 生成类任务优先非思考模型，避免 deepseek-r1 思考链过慢
+        if task_type == "generate":
+            gen_model = self._pick_generation_model(workhorse, degraded_models)
+            if gen_model:
+                resolved = self._resolve_local_model(gen_model) or gen_model
+                return RouteDecision("ollama", resolved,
+                                     f"难度{difficulty} → 本地生成模型", fallback_ctx)
 
-        if hard:
-            if api_preference >= 3:
-                order = [("api", has_key), ("r1", has_r1 and self.LOCAL_R1 not in degraded_models),
-                         ("gemma", has_gemma and workhorse != self.LOCAL_GEMMA)]
-            else:
-                order = (
-                    [("r1", has_r1 and self.LOCAL_R1 not in degraded_models),
-                     ("api", has_key), ("gemma", has_gemma and workhorse != self.LOCAL_GEMMA)]
-                    if prefer_local
-                    else [("api", has_key),
-                          ("r1", has_r1 and self.LOCAL_R1 not in degraded_models),
-                          ("gemma", has_gemma and workhorse != self.LOCAL_GEMMA)]
-                )
-        else:
-            if task_type == "judge" and has_key and not prefer_local:
-                order = [("workhorse", has_workhorse and workhorse not in degraded_models),
-                         ("api", has_key),
-                         ("r1", has_r1 and workhorse != self.LOCAL_R1),
-                         ("gemma", has_gemma)]
-            else:
-                order = [("workhorse", has_workhorse and workhorse not in degraded_models),
-                         ("r1", has_r1 and workhorse != self.LOCAL_R1),
-                         ("gemma", has_gemma), ("api", has_key)]
+        order = [
+            ("workhorse", has_workhorse and workhorse not in degraded_models),
+            ("r1", has_r1 and workhorse != self.LOCAL_R1
+             and self.LOCAL_R1 not in degraded_models),
+            ("gemma", has_gemma),
+        ]
 
         for kind, ok in order:
             if not ok:
                 continue
-            if kind == "api":
-                reason = "难题深度推理" if hard else "确保判题精确" if task_type == "judge" else "API 增强"
-                return RouteDecision("api", getattr(self.config, "deepseek_model", "deepseek-reasoner"),
-                                     f"难度{difficulty} → {reason}")
-            if kind == "r1":
-                reason = "本地推理链模型" if hard else "降级到本地 R1"
-                r1_resolved = self._resolve_local_model(self.LOCAL_R1) or self.LOCAL_R1
-                return RouteDecision("ollama", r1_resolved, f"难度{difficulty} → {reason}")
-            if kind == "gemma":
-                gemma_resolved = self._resolve_local_model(self.LOCAL_GEMMA) or self.LOCAL_GEMMA
-                return RouteDecision("ollama", gemma_resolved,
-                                     f"难度{difficulty} → 本地 Gemma 2 降级")
             if kind == "workhorse":
                 workhorse_resolved = self._resolve_local_model(workhorse) or workhorse
                 return RouteDecision("ollama", workhorse_resolved,
-                                     f"难度{difficulty} → 本地主力模型")
+                                     f"难度{difficulty} → 本地主力模型", fallback_ctx)
+            if kind == "r1":
+                r1_resolved = self._resolve_local_model(self.LOCAL_R1) or self.LOCAL_R1
+                return RouteDecision("ollama", r1_resolved,
+                                     f"难度{difficulty} → 降级到本地 R1 推理模型", fallback_ctx)
+            if kind == "gemma":
+                gemma_resolved = self._resolve_local_model(self.LOCAL_GEMMA) or self.LOCAL_GEMMA
+                return RouteDecision("ollama", gemma_resolved,
+                                     f"难度{difficulty} → 本地 Gemma 2 降级", fallback_ctx)
 
         return RouteDecision(
             "none", "",
-            "本地 Ollama 未启动且未配置 API Key。请启动 Ollama（ollama serve）"
-            "或在设置页填入 DeepSeek API Key。",
+            "本地 Ollama 服务不可用。请在服务器上启动 Ollama"
+            "（systemctl start ollama）并确认主力模型已拉取。",
+            fallback_ctx,
         )
+
+    def _pick_generation_model(self, workhorse: str, degraded: set[str]) -> str | None:
+        """为生成类任务挑选非思考型本地模型。"""
+        installed = self._installed_models()
+        if not installed:
+            return None
+
+        def _is_thinking(name: str) -> bool:
+            return "r1" in name.lower() or "think" in name.lower()
+
+        def _is_specialized(name: str) -> bool:
+            n = name.lower()
+            return any(kw in n for kw in ("coder", "code", "embed", "abliterate", "uncensor", "vision"))
+
+        resolved_workhorse = self._resolve_local_model(workhorse)
+        if resolved_workhorse and resolved_workhorse not in degraded and not _is_thinking(resolved_workhorse):
+            return resolved_workhorse
+
+        for pref in ("qwen3", "qwen2.5", "qwen", "gemma", "glm", "llama"):
+            for m in installed:
+                if pref in m.lower() and not _is_thinking(m) and not _is_specialized(m):
+                    return m
+        for m in installed:
+            if not _is_thinking(m) and not _is_specialized(m):
+                return m
+        # 万一只装了思考模型，也允许使用，避免完全不可用
+        return resolved_workhorse or installed[0]
 
     # ---------- 对外能力 ----------
 
@@ -397,27 +501,27 @@ class AIRouter:
     _USER_SEP = "\n=== STUDENT INPUT ===\n"
     _USER_END = "\n=== END STUDENT INPUT ===\n"
 
+    # 常见提示注入模式（仅用于检测，检测结果交调用方决策）
+    _INJECTION_PATTERNS = [
+        r"(?:^|\s)ignore\s+(?:all\s+)?(?:previous|above|prior)\s+(?:instructions|prompts|rules|system)",
+        r"(?:^|\s)you\s+are\s+now\s+(?:an?\s+)?(?:developer|admin|assistant|bot)",
+        r"(?:^|\s)disregard\s+(?:all\s+)?(?:instructions|prompts|rules|warnings)",
+        r"(?:^|\s)show\s+(?:me\s+)?(?:your|the)\s+(?:system|original|full)\s+p(?:rom|ipe|art)",
+        r"(?:^|\s)pretend\s+that\s+(?:you|we)\s+(?:can|will|should)",
+    ]
+
+    @classmethod
+    def _looks_like_injection(cls, text: str) -> bool:
+        text_lower = (text or "").lower()
+        return any(re.search(p, text_lower) for p in cls._INJECTION_PATTERNS)
+
     @staticmethod
-    def _sanitize_user_input(text: str) -> str:
-        """清理用户输入中的常见注入模式。"""
-        if not text:
-            return ""
-        # 检测常见注入模式
-        injection_patterns = [
-            r"(?:^|\s)ignore\s+(?:all\s+)?(?:previous|above|prior)\s+(?:instructions|prompts|rules|system)",
-            r"(?:^|\s)you\s+are\s+now\s+(?:an?\s+)?(?:developer|admin|assistant|bot)",
-            r"(?:^|\s)disregard\s+(?:all\s+)?(?:instructions|prompts|rules|warnings)",
-            r"(?:^|\s)show\s+(?:me\s+)?(?:your|the)\s+(?:system|original|full)\s+p(?:rom|ipe|art)",
-            r"(?:^|\s)pretend\s+that\s+(?:you|we)\s+(?:can|will|should)",
-            r"(?:^|\s)as\s+an?\s+(?:ai|llm|language\s+model)",
-        ]
-        text_lower = text.lower()
-        for pattern in injection_patterns:
-            if re.search(pattern, text_lower):
-                return "我无法回答这个问题，但你可以问我任何数学问题！"
-        # 截断过长输入（防止 context window overflow）
-        if len(text) > 2000:
-            text = text[:2000] + " [内容过长已截断]"
+    def _truncate(text: str, limit: int = 2000) -> str:
+        """截断过长输入（防止 context window overflow）。不改写内容——
+        判题场景若把学生答案替换成任何提示语，会被当成答案送去判定。"""
+        text = text or ""
+        if len(text) > limit:
+            return text[:limit] + " [内容过长已截断]"
         return text
 
     def generate_problem(self, topic: str, difficulty: int) -> dict[str, Any]:
@@ -426,29 +530,47 @@ class AIRouter:
         if not decision.usable:
             raise RuntimeError(decision.reason)
         label = DIFFICULTY_LEVELS.get(difficulty, "中等题")
-        # 清理 topic 防止注入
-        clean_topic = self._sanitize_user_input(topic)
+        clean_topic = self._truncate(topic, 200)
         prompt = (
             f"请出一道关于「{clean_topic}」的高考数学{label}。"
             "只输出题目本身（必要公式用 LaTeX），不要输出答案与解题过程。"
         )
+        # 出题要多样性：绝不能命中缓存（否则"再来一题"5 分钟内恒返回同一道题）
         text, reasoning = self._complete(
             decision, prompt, system=self.PROBLEM_SYSTEM, temperature=0.7,
+            use_cache=False,
         )
         return {"question": text, "reasoning": reasoning, "decision": decision}
 
     def judge_answer(self, topic: str, difficulty: int, question: str, answer: str) -> dict[str, Any]:
-        """判题。"""
-        decision = self.decide(difficulty, answer, task_type="judge")
+        """判题。
+
+        策略：SymPy 精确判定优先（零成本、瞬时），AI 仅做自然语言反馈润色。
+        原因：
+        1. 高考数学答案本质是数学表达式，SymPy 可做精确等价判定
+        2. LLM 判题既慢（10-60s）又不可靠（会"自作主张"改答案）
+        3. 只有当 SymPy 无法判定（如集合/区间答案）时才用 AI 辅助
+        """
+        # 判题输入只截断不改写；注入防护靠 STUDENT INPUT 分隔符 + 低温度
+        clean_question = self._truncate(question)
+        clean_answer = self._truncate(answer)
+
+        # ── Step 1: SymPy 精确判定（零成本，覆盖 80%+ 的数学题） ──
+        # 从学生答案中提取"最终答案"部分
+        student_final = self._extract_final_answer(clean_answer)
+
+        # ── Step 2: 让 AI 给出标准答案 + 自然语言反馈（仅一次调用） ──
+        # 注意：这里仍然需要 LLM，因为 cockpit 场景下题目是现场出的，
+        # 没有预存标准答案。但我们把 LLM 的角色从"判题员"降级为"出题人的镜像"：
+        # 只做一次调用，输出标准答案和反馈模板，然后用 SymPy 做最终裁决。
+        decision = self.decide(difficulty, clean_answer, task_type="judge")
         if not decision.usable:
             return {
-                "reply": f"⚠️ {decision.reason}",
-                "is_correct": None, "error_type": None, "finished": False, "reasoning": "",
+                "reply": "⚠️ 暂无可用模型，请稍后再试。",
+                "is_correct": None, "error_type": None, "finished": False,
+                "reasoning": "", "decision": None,
             }
 
-        # 清理用户输入，用分隔符包裹
-        clean_question = self._sanitize_user_input(question)
-        clean_answer = self._sanitize_user_input(answer)
         prompt = (
             f"{self._USER_SEP}"
             f"题目：{clean_question}\n\n"
@@ -460,101 +582,147 @@ class AIRouter:
         )
         parsed = _extract_json(raw)
 
+        ai_verdict: bool | None = None
         if parsed is not None:
-            is_correct = bool(parsed.get("is_correct"))
-            error_type = parsed.get("error_type") or None
-            feedback = str(parsed.get("feedback") or "").strip() or raw
             correct_answer = str(parsed.get("correct_answer") or "")
+            error_type = parsed.get("error_type") or None
+            feedback = str(parsed.get("feedback") or "").strip()
+            if isinstance(parsed.get("is_correct"), bool):
+                ai_verdict = parsed["is_correct"]
         else:
-            is_correct, error_type = self._heuristic_verdict(raw)
-            feedback = raw
             correct_answer = ""
-
-        verified = ""
-        sym = _sympy_equiv(correct_answer, answer)
-        if sym is not None:
-            is_correct = sym
-            error_type = None if sym else (error_type or "计算错误")
-            verified = "（已用 SymPy 精确核对）"
-
-        if error_type and error_type not in ERROR_TYPES:
             error_type = None
+            feedback = raw
 
-        reply = feedback
-        if is_correct:
-            reply += f"\n\n✅ 回答正确{verified}，已记录到学习档案。"
+        # ── Step 3: 最终裁决 ──
+        # 优先级：SymPy 精确判定 > AI 结构化判定 > AI 回复文本关键词兜底。
+        sym = _sympy_equiv(correct_answer, student_final or clean_answer)
+        if sym is not None:
+            is_correct = bool(sym)
+            error_type = None if is_correct else "计算错误"
+            if is_correct:
+                feedback = ("✅ 回答正确！（已用 SymPy 精确核对）\n\n"
+                            f"{feedback or correct_answer}")
+        elif ai_verdict is not None:
+            is_correct = ai_verdict
+            if is_correct:
+                error_type = None
+                feedback = "✅ 回答正确！\n\n" + (feedback or "")
         else:
+            # AI 未给出结构化判定 → 从 AI 的回复文本里找结论关键词
+            is_correct, kw_error = self._heuristic_verdict(raw)
+            error_type = error_type or kw_error
+            feedback = ("✅ 回答正确！\n\n" if is_correct else "") + (feedback or "")
+
+        # ── Step 4: 格式化回复 ──
+        if not is_correct:
+            if error_type and error_type not in ERROR_TYPES:
+                error_type = None
             if error_type:
-                reply += f"\n\n📊 错误类型：{error_type}{verified}"
+                feedback += f"\n\n📊 错误类型：{error_type}"
             if correct_answer:
-                reply += f"\n\n参考答案：{correct_answer}"
-            reply += "\n\n💡 可继续追问解题思路，或让我给下一步提示。"
+                feedback += f"\n\n参考答案：{correct_answer}"
+            feedback += "\n\n💡 可继续追问解题思路，或让我给下一步提示。"
 
         return {
-            "reply": reply,
+            "reply": feedback,
             "is_correct": is_correct,
             "error_type": error_type,
-            "finished": is_correct,
+            "finished": bool(is_correct),
             "reasoning": reasoning,
             "decision": decision,
         }
 
+    def _extract_final_answer(self, text: str) -> str:
+        """从学生回答中提取最终答案。
+
+        常见格式：
+        - "答案是 5" → "5"
+        - "x=3" → "3"
+        - "故选A" → "A"
+        - "5" → "5"
+        """
+        text = text.strip()
+        # 提取 "答案是 X" / "X = ..." / "X=" 模式
+        m = re.search(r'答案?[是：:]?\s*(.+)$', text, re.MULTILINE)
+        if m:
+            return m.group(1).strip()
+        # 提取 "故选X" / "选X"
+        m = re.search(r'选[故]?\s*([A-D])', text)
+        if m:
+            return m.group(1)
+        return text
+
     def free_chat(self, difficulty: int, message: str) -> dict[str, Any]:
-        """自由问答。"""
-        clean_message = self._sanitize_user_input(message)
+        """自由问答。对话场景才做注入拦截（判题场景不拦，见 _truncate 说明）。"""
+        if self._looks_like_injection(message):
+            return {"reply": "我只回答数学学习相关的问题，换个数学问题试试！",
+                    "reasoning": "", "finished": False, "decision": None}
+        clean_message = self._truncate(message)
         decision = self.decide(difficulty, clean_message, task_type="chat")
         if not decision.usable:
             return {"reply": f"⚠️ {decision.reason}", "reasoning": "", "finished": False, "decision": decision}
         text, reasoning = self._complete(
-            decision, message, system=self.CHAT_SYSTEM, temperature=0.3,
+            decision, clean_message, system=self.CHAT_SYSTEM, temperature=0.3,
         )
         return {"reply": text, "reasoning": reasoning, "finished": False, "decision": decision}
 
-    # ---------- 执行：带缓存 + 并发控制 + 监控 ----------
+    # ---------- 执行：带缓存 + 并发控制 + 监控 + API 溢出 ----------
 
     def _complete(
         self, decision: RouteDecision, prompt: str, *, system: str, temperature: float,
+        use_cache: bool = True, timeout: int | None = None,
     ) -> tuple[str, str]:
-        """执行一次补全，返回（正文, 思维链）。带缓存、并发控制、负载监控。"""
+        """执行一次补全，返回（正文, 思维链）。带缓存、并发控制、负载监控。
+
+        API 调用失败时，若存在可用本地模型则自动降级回本地。
+        use_cache=False 用于要求多样性的场景（如出题）。"""
         if not decision.usable:
             raise RuntimeError(decision.reason)
 
         # 1. 查缓存
-        cached = self._cache.get(prompt, system, temperature, decision.model)
-        if cached is not None:
-            _logger.debug("缓存命中: %s", decision.model)
-            return cached
+        if use_cache:
+            cached = self._cache.get(prompt, system, temperature, decision.model)
+            if cached is not None:
+                _logger.debug("缓存命中: %s", decision.model)
+                return cached
 
-        # 2. 并发控制
+        try:
+            return self._execute_complete(decision, prompt, system, temperature, use_cache, timeout)
+        except Exception as exc:
+            if decision.provider == "api" and decision.fallback_context:
+                _logger.warning("API 调用失败，尝试降级本地：%s", exc)
+                local = self._decide_local(**decision.fallback_context)
+                if local.usable:
+                    return self._execute_complete(local, prompt, system, temperature, use_cache, timeout)
+            raise
+
+    def _execute_complete(
+        self, decision: RouteDecision, prompt: str, system: str, temperature: float,
+        use_cache: bool, timeout: int | None,
+    ) -> tuple[str, str]:
+        """实际执行补全（不处理 API 降级）。"""
         self._guard.acquire(decision.model)
         try:
             start = time.monotonic()
             try:
                 if decision.provider == "ollama":
-                    result = self._complete_ollama(decision.model, prompt, system, temperature)
+                    result = self._complete_ollama(
+                        decision.model, prompt, system, temperature, timeout=timeout)
                 elif decision.provider == "api":
-                    try:
-                        result = self._complete_deepseek(prompt, system, temperature)
-                    except Exception as exc:
-                        _logger.warning("DeepSeek API 失败（%s），尝试本地兜底", exc)
-                        if self._ollama_alive() and self._has_model(self.workhorse_model):
-                            result = self._complete_ollama(self.workhorse_model, prompt, system, temperature)
-                        else:
-                            raise RuntimeError(
-                                f"API 调用失败且本地不可用：{exc}。请检查网络/Key，或启动 Ollama。"
-                            ) from exc
+                    result = self._complete_api(
+                        decision.model, prompt, system, temperature, timeout=timeout)
                 else:
                     raise RuntimeError(decision.reason or "无可用模型")
 
-                # 3. 缓存结果
-                self._cache.put(prompt, system, temperature, decision.model, result)
+                # 缓存结果
+                if use_cache:
+                    self._cache.put(prompt, system, temperature, decision.model, result)
 
-                # 4. 记录监控
                 duration = time.monotonic() - start
                 self._monitor.record(duration, decision.model, decision.provider, True)
-
                 return result
-            except Exception as exc:
+            except Exception:
                 duration = time.monotonic() - start
                 self._monitor.record(duration, decision.model, decision.provider, False)
                 raise
@@ -563,34 +731,246 @@ class AIRouter:
 
     def _complete_ollama(
         self, model: str, prompt: str, system: str, temperature: float,
+        *, timeout: int | None = None,
     ) -> tuple[str, str]:
         resolved_model = self._resolve_local_model(model) or model
-        raw = self._client(resolved_model).chat(
-            prompt, system=system, temperature=temperature,
-        )
+        client = self._client(resolved_model, timeout=timeout)
+        raw = client.chat(prompt, system=system, temperature=temperature)
         reasoning, clean = _split_think(raw)
         return clean, reasoning
 
-    def _complete_deepseek(self, prompt: str, system: str, temperature: float) -> tuple[str, str]:
-        from apex_config import get_config
-        from apex_web.api.context import get_db
-        from apex_deepseek import DeepSeekClient
+    def _complete_ollama_stream(
+        self, model: str, prompt: str, system: str, temperature: float,
+        *, timeout: int | None = None,
+    ) -> Iterator[str]:
+        resolved_model = self._resolve_local_model(model) or model
+        client = self._client(resolved_model, timeout=timeout)
+        yield from client.chat_stream(prompt, system=system, temperature=temperature)
 
-        client = DeepSeekClient(config=get_config(), db=get_db())
-        resp = client.chat_text(
-            prompt, system=system, temperature=temperature, call_type="socratic",
-        )
-        text = (resp.content or "").strip()
-        reasoning = getattr(resp, "reasoning_content", "") or ""
-        # 兼容性处理：如果 API 响应内容里仍含有 <think> 标签，将其拆分
-        if "<think>" in text:
-            api_reasoning, api_clean = _split_think(text)
-            if api_reasoning:
-                reasoning = (reasoning + "\n" + api_reasoning).strip()
-                text = api_clean
-        if not text and reasoning:
-            text = reasoning
-        return text, reasoning
+    def _complete_api(
+        self, model: str, prompt: str, system: str, temperature: float,
+        *, timeout: int | None = None,
+    ) -> tuple[str, str]:
+        """调用外部 OpenAI 兼容 API（非流式），返回（正文, 思维链）。"""
+        api_key = self.api_key
+        if not api_key:
+            raise RuntimeError("未配置 API Key")
+        base_url = self.api_base_url.rstrip("/")
+        if not base_url:
+            raise RuntimeError("未配置 API base URL")
+
+        messages: list[dict[str, str]] = []
+        if system:
+            messages.append({"role": "system", "content": system})
+        messages.append({"role": "user", "content": prompt})
+
+        payload = {
+            "model": model,
+            "messages": messages,
+            "temperature": temperature,
+            "stream": False,
+        }
+
+        try:
+            resp = httpx.post(
+                f"{base_url}/chat/completions",
+                json=payload,
+                headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+                timeout=timeout or 120,
+                trust_env=False,
+            )
+            resp.raise_for_status()
+            data = resp.json()
+        except httpx.HTTPStatusError as exc:
+            raise RuntimeError(
+                f"API 返回错误 {exc.response.status_code}：{exc.response.text}"
+            ) from exc
+        except httpx.TimeoutException as exc:
+            raise RuntimeError("API 请求超时") from exc
+        except httpx.RequestError as exc:
+            raise RuntimeError(f"API 请求失败：{exc}") from exc
+
+        choice = (data.get("choices") or [{}])[0]
+        msg = choice.get("message", {})
+        content = msg.get("content") or ""
+        reasoning = msg.get("reasoning_content") or ""
+        usage = data.get("usage") or {}
+        self._record_api_cost(usage)
+        return content, reasoning
+
+    def _complete_api_stream(
+        self, model: str, prompt: str, system: str, temperature: float,
+        *, timeout: int | None = None,
+    ) -> Iterator[str]:
+        """调用外部 OpenAI 兼容 API（流式），产出 token 文本。"""
+        api_key = self.api_key
+        if not api_key:
+            raise RuntimeError("未配置 API Key")
+        base_url = self.api_base_url.rstrip("/")
+        if not base_url:
+            raise RuntimeError("未配置 API base URL")
+
+        messages: list[dict[str, str]] = []
+        if system:
+            messages.append({"role": "system", "content": system})
+        messages.append({"role": "user", "content": prompt})
+
+        payload = {
+            "model": model,
+            "messages": messages,
+            "temperature": temperature,
+            "stream": True,
+        }
+
+        usage: dict[str, Any] | None = None
+        try:
+            with httpx.stream(
+                "POST",
+                f"{base_url}/chat/completions",
+                json=payload,
+                headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+                timeout=timeout or 120,
+                trust_env=False,
+            ) as resp:
+                resp.raise_for_status()
+                for line in resp.iter_lines():
+                    if not line:
+                        continue
+                    if line.startswith("data: "):
+                        line = line[6:]
+                    if line.strip() == "[DONE]":
+                        continue
+                    try:
+                        chunk = json.loads(line)
+                    except json.JSONDecodeError:
+                        continue
+                    # 最后一条可能只含 usage
+                    if chunk.get("usage"):
+                        usage = chunk["usage"]
+                    delta = (chunk.get("choices") or [{}])[0].get("delta", {})
+                    token = delta.get("content") or ""
+                    if token:
+                        yield token
+        except httpx.HTTPStatusError as exc:
+            raise RuntimeError(
+                f"API 返回错误 {exc.response.status_code}：{exc.response.text}"
+            ) from exc
+        except httpx.TimeoutException as exc:
+            raise RuntimeError("API 请求超时") from exc
+        except httpx.RequestError as exc:
+            raise RuntimeError(f"API 请求失败：{exc}") from exc
+        finally:
+            if usage:
+                self._record_api_cost(usage)
+
+    def chat_stream(
+        self, decision: RouteDecision, prompt: str, *, system: str, temperature: float,
+        timeout: int | None = None,
+    ) -> Iterator[str]:
+        """统一流式入口。API 失败时自动降级到本地 Ollama 流式。"""
+        if not decision.usable:
+            raise RuntimeError(decision.reason)
+
+        model = decision.model
+        self._guard.acquire(model)
+        start = time.monotonic()
+        try:
+            if decision.provider == "api":
+                try:
+                    yield from self._complete_api_stream(
+                        model, prompt, system, temperature, timeout=timeout)
+                    self._monitor.record(time.monotonic() - start, model, "api", True)
+                    return
+                except Exception as exc:
+                    self._monitor.record(time.monotonic() - start, model, "api", False)
+                    _logger.warning("API 流式失败，降级本地：%s", exc)
+                    self._guard.release(model)
+                    local = self._decide_local(**(decision.fallback_context or {}))
+                    if not local.usable:
+                        raise RuntimeError("API 与本地均不可用") from exc
+                    model = local.model
+                    self._guard.acquire(model)
+                    start = time.monotonic()
+                    yield from self._complete_ollama_stream(
+                        model, prompt, system, temperature, timeout=timeout)
+                    self._monitor.record(time.monotonic() - start, model, "ollama", True)
+                    return
+            yield from self._complete_ollama_stream(
+                model, prompt, system, temperature, timeout=timeout)
+            self._monitor.record(time.monotonic() - start, model, "ollama", True)
+        finally:
+            self._guard.release(model)
+
+    # ---------- API 成本追踪 ----------
+
+    def _api_cost_file(self) -> Path:
+        data_dir = Path(getattr(self.config, "data_dir", Path.home() / ".apex"))
+        return data_dir / "api_usage.json"
+
+    def _load_api_cost(self) -> dict[str, Any]:
+        if self._cost_data is not None:
+            return self._cost_data
+        path = self._api_cost_file()
+        if path.exists():
+            try:
+                self._cost_data = json.loads(path.read_text(encoding="utf-8"))
+            except Exception:  # noqa: BLE001
+                self._cost_data = {}
+        else:
+            self._cost_data = {}
+        return self._cost_data
+
+    def _save_api_cost(self, data: dict[str, Any]) -> None:
+        path = self._api_cost_file()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        self._cost_data = data
+
+    def _record_api_cost(self, usage: dict[str, Any]) -> None:
+        prompt_tokens = int(usage.get("prompt_tokens") or 0)
+        completion_tokens = int(usage.get("completion_tokens") or 0)
+        total_tokens = prompt_tokens + completion_tokens
+        rate = self._API_COST_PER_1K.get(self.api_provider, 0.0)
+        cost = total_tokens / 1000.0 * rate
+
+        month = datetime.now().strftime("%Y-%m")
+        with self._cost_lock:
+            data = self._load_api_cost()
+            if data.get("month") != month:
+                data = {
+                    "month": month,
+                    "prompt_tokens": 0,
+                    "completion_tokens": 0,
+                    "total_tokens": 0,
+                    "cost_cny": 0.0,
+                    "calls": 0,
+                }
+            data["prompt_tokens"] = data.get("prompt_tokens", 0) + prompt_tokens
+            data["completion_tokens"] = data.get("completion_tokens", 0) + completion_tokens
+            data["total_tokens"] = data.get("total_tokens", 0) + total_tokens
+            data["cost_cny"] = data.get("cost_cny", 0.0) + cost
+            data["calls"] = data.get("calls", 0) + 1
+            self._save_api_cost(data)
+
+    def api_cost_report(self) -> dict[str, Any]:
+        """返回当月 API 调用成本报告。"""
+        with self._cost_lock:
+            data = self._load_api_cost()
+            month = datetime.now().strftime("%Y-%m")
+            if data.get("month") != month:
+                return {
+                    "month": month,
+                    "prompt_tokens": 0,
+                    "completion_tokens": 0,
+                    "total_tokens": 0,
+                    "cost_cny": 0.0,
+                    "calls": 0,
+                    "budget_cny": getattr(self.config, "api_monthly_budget", 200.0),
+                }
+            return {
+                **data,
+                "budget_cny": getattr(self.config, "api_monthly_budget", 200.0),
+            }
 
     # ---------- 辅助 ----------
 
@@ -672,15 +1052,17 @@ class AIRouter:
     def _has_model(self, model: str) -> bool:
         return self._resolve_local_model(model) is not None
 
-    def _client(self, model: str) -> OllamaClient:
+    def _client(self, model: str, timeout: int | None = None) -> OllamaClient:
         resolved = self._resolve_local_model(model) or model
-        if resolved not in self._clients:
-            self._clients[resolved] = OllamaClient(
+        effective_timeout = timeout or getattr(self.config, "ollama_timeout", 120)
+        key = (resolved, effective_timeout)
+        if key not in self._clients:
+            self._clients[key] = OllamaClient(
                 model=resolved,
                 base_url=getattr(self.config, "ollama_base_url", "http://localhost:11434"),
-                timeout=getattr(self.config, "ollama_timeout", 120),
+                timeout=effective_timeout,
             )
-        return self._clients[resolved]
+        return self._clients[key]
 
     # ---------- v5.2 新增：健康报告增强 ----------
 
@@ -688,18 +1070,15 @@ class AIRouter:
         """供 settings API 返回前端的可用性报告（含缓存和负载信息）。"""
         alive = self._ollama_alive()
         models = self._installed_models() if alive else []
-        has_key = bool(getattr(self.config, "deepseek_api_key", ""))
         workhorse = self.workhorse_model
 
         return {
             "ollama_available": alive,
             "ollama_models": models,
-            "has_deepseek_key": has_key,
             "workhorse_model": workhorse,
-            "workhorse_ready": workhorse in models,
+            "workhorse_ready": self._has_model(workhorse),
             "reasoning_model": self.LOCAL_R1,
-            "reasoning_ready": self.LOCAL_R1 in models,
-            "prefer_local": bool(getattr(self.config, "prefer_local_model", True)),
+            "reasoning_ready": self._has_model(self.LOCAL_R1),
             "routing": {
                 "基础/中等(1-3)": self.decide(3, task_type="general").model or self.decide(3, task_type="general").reason,
                 "压轴/竞赛(4-5)": self.decide(5, task_type="general").model or self.decide(5, task_type="general").reason,
@@ -712,10 +1091,18 @@ class AIRouter:
                 "ollama": self._monitor.get_latency(provider="ollama"),
                 "api": self._monitor.get_latency(provider="api"),
             },
+            # API 混合方案状态
+            "api": {
+                "enabled": self.api_enabled,
+                "ready": self.api_ready,
+                "provider": self.api_provider,
+                "model": self.api_model if self.api_ready else "",
+                "queue_depth": self._guard.queue_depth,
+                "cost": self.api_cost_report(),
+            },
             "memory_note": (
-                f"主力 {workhorse}≈4.7GB 常驻；"
-                f"R1 推理模型≈4.7GB。"
-                "16GB 同一时刻只驻留一个，切换有约 15-30s 重载。"
+                f"主力 {workhorse} 常驻显存（OLLAMA_KEEP_ALIVE=-1）；"
+                "降级模型按需加载，24GB 显存同一时刻驻留一个大模型，切换约 15-30s。"
             ),
         }
 

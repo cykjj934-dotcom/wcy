@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from typing import Any
+from typing import Any, Iterator
 
 import httpx
 
@@ -68,14 +68,57 @@ class OllamaClient:
         }
 
         try:
+            # trust_env=False：Ollama 是本机/内网服务，绝不走 HTTP(S)_PROXY 系统代理
+            # （开着 Clash 等代理的机器上，回环请求进代理会直接连接失败）
             resp = httpx.post(
                 self._api_url("/chat"),
                 json=payload,
                 timeout=self.timeout,
+                trust_env=False,
             )
             resp.raise_for_status()
             data = resp.json()
             return data.get("message", {}).get("content", "")
+        except httpx.ConnectError:
+            raise RuntimeError(
+                f"无法连接 Ollama 服务（{self.base_url}）。\n"
+                "修复建议：确认 Ollama 已启动，执行 `ollama serve`。"
+            )
+        except httpx.HTTPStatusError as exc:
+            raise RuntimeError(
+                f"Ollama API 返回错误 {exc.response.status_code}：{exc.response.text}"
+            ) from exc
+
+    def chat_stream(self, prompt: str, *, system: str = "", temperature: float = 0.3) -> Iterator[str]:
+        """发送聊天请求，流式产生生成的文本。"""
+        messages: list[dict[str, str]] = []
+        if system:
+            messages.append({"role": "system", "content": system})
+        messages.append({"role": "user", "content": prompt})
+
+        payload: dict[str, Any] = {
+            "model": self.model,
+            "messages": messages,
+            "stream": True,
+            "options": {"temperature": temperature},
+        }
+
+        try:
+            with httpx.stream(
+                "POST",
+                self._api_url("/chat"),
+                json=payload,
+                timeout=self.timeout,
+                trust_env=False,
+            ) as resp:
+                resp.raise_for_status()
+                for line in resp.iter_lines():
+                    if not line:
+                        continue
+                    data = json.loads(line)
+                    content = data.get("message", {}).get("content", "")
+                    if content:
+                        yield content
         except httpx.ConnectError:
             raise RuntimeError(
                 f"无法连接 Ollama 服务（{self.base_url}）。\n"
@@ -141,8 +184,8 @@ class OllamaClient:
     def is_available(self) -> bool:
         """检查 Ollama 服务是否可用。"""
         try:
-            # 增加超时到10秒，避免因系统负载高导致误判
-            resp = httpx.get(self._api_url("/tags"), timeout=10)
+            # 增加超时到10秒，避免因系统负载高导致误判；trust_env=False 见 chat()
+            resp = httpx.get(self._api_url("/tags"), timeout=10, trust_env=False)
             return resp.status_code == 200
         except Exception as exc:
             _logger.debug("Ollama 不可用：%s", exc)
@@ -151,7 +194,7 @@ class OllamaClient:
     def list_models(self) -> list[str]:
         """列出已安装的模型。"""
         try:
-            resp = httpx.get(self._api_url("/tags"), timeout=10)
+            resp = httpx.get(self._api_url("/tags"), timeout=10, trust_env=False)
             resp.raise_for_status()
             models = resp.json().get("models", [])
             return [m["name"] for m in models]
@@ -174,6 +217,7 @@ class OllamaClient:
                     "options": {"keep_alive": "30m"},
                 },
                 timeout=60,
+                trust_env=False,
             )
             resp.raise_for_status()
             return True

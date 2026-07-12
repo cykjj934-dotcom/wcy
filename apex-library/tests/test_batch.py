@@ -10,7 +10,6 @@ from apex_db.models import Attempt, Question
 from apex_library import add_question, get_library_stats
 from apex_library.batch import (
     batch_add,
-    batch_classify,
     batch_delete,
     batch_tag,
     batch_update,
@@ -63,17 +62,6 @@ def test_batch_tag(db: Database) -> None:
     assert result.success_count == 2
     assert all(len(mgr.get_question_tags(i)) == 1 for i in ids)
 
-
-def test_batch_classify(db: Database) -> None:
-    ids = [
-        add_question(db, Question(content="求函数 f(x)=x^3 的导数", answer="")),
-        add_question(db, Question(content="化简 sin2x 三角函数", answer="")),
-    ]
-    result = batch_classify(db, ids, apply=True)
-    assert result.success_count == 2
-    from apex_library import require_question
-
-    assert require_question(db, ids[0]).category == "导数"
 
 
 def test_library_stats(db: Database) -> None:

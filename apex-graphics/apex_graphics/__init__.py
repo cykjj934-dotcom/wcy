@@ -1,12 +1,14 @@
-"""apex-graphics — Project Apex 数学图形渲染。
+"""apex-graphics — Project Apex v5 专业数学图形渲染引擎。
 
-100% 本地生成数学图形（断网可用）：函数图像、解析几何、立体几何、统计图，
-以及题目配图自动生成。基于 matplotlib（Agg 后端）+ SymPy。
+基于 matplotlib (Agg 后端) + SymPy。
+Desmos/Brilliant 级别的专业数学渲染：
+深色主题、抗锯齿、150+ DPI、渐近线检测、
+关键点标注、隐函数、分段函数、3D 曲面等。
 
 典型用法::
 
     from apex_graphics import plot_function, to_png
-    result = plot_function("x**2 - 1")     # 自动标注零点/极值
+    result = plot_function("x**2 - 1")
     png_bytes = to_png(result)
     result.close()
 """
@@ -14,7 +16,15 @@
 from __future__ import annotations
 
 # 必须最先导入，确保 Agg 后端在任何 pyplot 之前设置。
-from ._backend import plt  # noqa: F401
+from ._backend import (
+    _APEX_COLORS,
+    _CURVE_PALETTE,
+    apex_style,
+    apply_apex_style,
+    get_apex_color,
+    get_curve_color,
+    plt,
+)
 from .auto_plot import auto_plot, can_auto_plot, extract_function_expr
 from .exceptions import (
     GraphicsError,
@@ -22,17 +32,36 @@ from .exceptions import (
     RenderError,
     UnsupportedFormatError,
 )
-from .function_plot import plot_function, plot_functions
+from .function_plot import (
+    plot_function,
+    plot_functions,
+    plot_implicit,
+    plot_piecewise,
+)
 from .geometry_plot import (
     plot_circle,
     plot_ellipse,
     plot_line,
     plot_parabola,
+    plot_triangle,
     plot_vectors,
 )
-from .models import KeyPoint, KeyPointType, OutputFormat, PlotResult
+from .models import (
+    Asymptote,
+    KeyPoint,
+    KeyPointType,
+    OutputFormat,
+    PlotMetadata,
+    PlotResult,
+)
 from .renderer import close_all, save, to_png, to_svg
-from .solid_plot import plot_cuboid, plot_cylinder, plot_pyramid, plot_sphere
+from .solid_plot import (
+    plot_cuboid,
+    plot_cylinder,
+    plot_pyramid,
+    plot_sphere,
+    plot_tetrahedron,
+)
 from .stats_plot import (
     bar_chart,
     box_plot,
@@ -44,39 +73,60 @@ from .stats_plot import (
 )
 
 __all__ = [
+    # Backend/样式
+    "apply_apex_style",
+    "apex_style",
+    "get_apex_color",
+    "get_curve_color",
+    "_APEX_COLORS",
+    "_CURVE_PALETTE",
+    # 异常
     "GraphicsError",
+    "PlotError",
+    "RenderError",
+    "UnsupportedFormatError",
+    # 数据模型
+    "Asymptote",
     "KeyPoint",
     "KeyPointType",
     "OutputFormat",
-    "PlotError",
+    "PlotMetadata",
     "PlotResult",
-    "RenderError",
-    "UnsupportedFormatError",
-    "auto_plot",
+    # 函数绘图
+    "plot_function",
+    "plot_functions",
+    "plot_implicit",
+    "plot_piecewise",
+    # 几何绘图
+    "plot_triangle",
+    "plot_circle",
+    "plot_ellipse",
+    "plot_parabola",
+    "plot_line",
+    "plot_vectors",
+    # 立体几何
+    "plot_cuboid",
+    "plot_cylinder",
+    "plot_pyramid",
+    "plot_sphere",
+    "plot_tetrahedron",
+    # 统计图
     "bar_chart",
     "box_plot",
-    "can_auto_plot",
-    "close_all",
-    "extract_function_expr",
     "heatmap",
     "histogram",
     "line_chart",
     "pie_chart",
-    "plot_circle",
-    "plot_cuboid",
-    "plot_cylinder",
-    "plot_ellipse",
-    "plot_function",
-    "plot_functions",
-    "plot_line",
-    "plot_parabola",
-    "plot_pyramid",
-    "plot_sphere",
-    "plot_vectors",
-    "save",
     "scatter_plot",
+    # 自动绘图
+    "auto_plot",
+    "can_auto_plot",
+    "extract_function_expr",
+    # 渲染
     "to_png",
     "to_svg",
+    "save",
+    "close_all",
 ]
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"

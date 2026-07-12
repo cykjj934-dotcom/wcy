@@ -1,0 +1,33 @@
+# Apex Web systemd 服务单元
+# 安装：sudo cp deploy/apex-web.service /etc/systemd/system/ && sudo systemctl daemon-reload
+# 说明：SQLite + 进程内单例（AI 路由缓存/限流桶/解锁状态）决定了只跑 1 个 worker；
+#       并发由 uvicorn 事件循环 + AI 调用线程池承担，2C 服务器足够单人~小班使用。
+[Unit]
+Description=Apex Web Server (FastAPI + Ollama local inference)
+After=network.target ollama.service
+Wants=ollama.service
+
+[Service]
+Type=simple
+User=apex
+Group=apex
+WorkingDirectory=/opt/apex
+# 只绑 127.0.0.1，公网流量一律走 Nginx 反代（HTTPS + 真实 IP 头）
+Environment=APEX_WEB_HOST=127.0.0.1
+Environment=APEX_WEB_PORT=7860
+Environment=APEX_DATA_DIR=/var/lib/apex
+Environment=OLLAMA_BASE_URL=http://127.0.0.1:11434
+Environment=OLLAMA_MODEL=qwen3:30b-a3b
+Environment=PYTHONUNBUFFERED=1
+Environment=MPLCONFIGDIR=/var/lib/apex/mpl-cache
+ExecStart=/opt/apex/.venv/bin/python -m apex_web
+Restart=always
+RestartSec=5
+# 安全加固
+NoNewPrivileges=true
+ProtectSystem=full
+ReadWritePaths=/var/lib/apex
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

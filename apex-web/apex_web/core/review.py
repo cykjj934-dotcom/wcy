@@ -8,7 +8,7 @@ from apex_db import Database
 
 from .util import safe_call
 
-_RATING_KEYS = {"again", "hard", "good", "easy"}
+_RATING_KEYS = {"again", "hard", "familiar", "good", "easy"}
 
 
 def review_plan_data(db: Database) -> dict[str, Any]:
@@ -34,6 +34,7 @@ def grade_review(db: Database, qid: int, rating: str) -> dict[str, Any]:
     def _do() -> dict[str, Any]:
         from apex_fsrs import Rating, ReviewScheduler
         rmap = {"again": Rating.AGAIN, "hard": Rating.HARD,
+                "familiar": Rating.FAMILIAR,
                 "good": Rating.GOOD, "easy": Rating.EASY}
         result = ReviewScheduler(db).schedule_review(qid, rmap[name])
         if name == "again":

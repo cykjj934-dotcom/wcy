@@ -91,7 +91,6 @@ class Overview:
     wrong: int = 0
     new_questions: int = 0  # 本期新增题目
     new_knowledge: int = 0  # 本期涉及的新知识点数
-    feynman_count: int = 0  # 费曼输出次数
 
     @property
     def accuracy(self) -> float:
@@ -101,7 +100,7 @@ class Overview:
         return {
             "total": self.total, "correct": self.correct, "wrong": self.wrong,
             "new_questions": self.new_questions, "new_knowledge": self.new_knowledge,
-            "feynman_count": self.feynman_count, "accuracy": self.accuracy,
+            "accuracy": self.accuracy,
         }
 
 

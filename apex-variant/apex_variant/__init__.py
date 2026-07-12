@@ -1,16 +1,15 @@
-"""apex-variant — Project Apex 高质量变式题多重审核引擎。
+"""apex-variant — Project Apex 变式题引擎（纯本地策略版）。
 
-不是简单改数字，而是针对用户出错的具体易错逻辑，靶向生成题干场景完全不同、考点
-同源的异构变式题。三重审核闭环（出题人 → SymPy 求解器 → 打磨官）+ 数学等价去重 +
-质量分级，确保每道变式都是好题。能本地算的绝不调 AI，无网络也可用。
+不是简单改数字，而是针对用户出错的具体易错逻辑，靶向生成考点同源的变式题。
+错因分析（apex-math 本地 diagnose）→ 策略模板生成 → 数学等价去重，全程本地
+规则，确定性、瞬时、零模型开销。（原 AI 三重审核管线已裁撤——纯 Ollama 架构下
+现场变式由 apex-web 的 AI 出题模块负责，本包专注瞬时本地兜底。）
 
 典型用法::
 
-    from apex_variant import VariantGenerator
-    gen = VariantGenerator(db, client=client)              # client 可为 None（本地兜底）
-    result = gen.generate_variants(question_id, error_type="定义域错误", count=3)
-    for v, q in zip(result.variants, result.qualities):
-        print(v.content, q.grade.value, q.similarity_score)
+    from apex_variant import analyze_error_cause, local_generate
+    cause = analyze_error_cause(content, user_answer="2", correct_answer="±2")
+    variants = local_generate(cause, content, 3)
 """
 
 from __future__ import annotations
@@ -31,7 +30,6 @@ from .exceptions import (
     VariantError,
     VariantQuestionNotFoundError,
 )
-from .generator import VariantGenerator
 from .models import (
     ErrorCause,
     GenerationResult,
@@ -42,36 +40,31 @@ from .models import (
     VariantQuality,
     VariantType,
 )
-from .multi_agent import MultiAgentPipeline, SymPySolver
+from .ast_mutant import generate_ast_variants
 from .mutant_strategies import STRATEGIES, MutantStrategy, get_strategy, local_generate
-from .quality_check import check_variant_quality, grade_for_similarity
 
 __all__ = [
     "STRATEGIES",
     "ErrorCause",
     "GenerationError",
     "GenerationResult",
-    "MultiAgentPipeline",
     "MutantStrategy",
     "NoValidVariantError",
     "PipelineStats",
     "SolveCheck",
     "StrategyNotFoundError",
-    "SymPySolver",
     "VariantCandidate",
     "VariantError",
-    "VariantGenerator",
     "VariantGrade",
     "VariantQuality",
     "VariantQuestionNotFoundError",
     "VariantType",
     "analyze_error_cause",
     "answer_equivalent",
-    "check_variant_quality",
     "dedup_candidates",
     "get_strategy",
-    "grade_for_similarity",
     "is_duplicate",
+    "generate_ast_variants",
     "local_generate",
     "map_error_to_variant_type",
     "similarity_score",
@@ -79,4 +72,4 @@ __all__ = [
     "text_similarity",
 ]
 
-__version__ = "0.1.0"
+__version__ = "0.3.0"

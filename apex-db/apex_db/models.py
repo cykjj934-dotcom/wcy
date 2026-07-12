@@ -35,6 +35,10 @@ class Question:
     last_reviewed_at: str | None = None
     review_count: int = 0
     correct_count: int = 0
+    # 题型：fill（填空/主观）/ single_choice（单选）/ multi_choice（多选）/ solution（解答大题）
+    question_type: str = "fill"
+    # 选择题选项，JSON 数组：[{"key": "A", "text": "..."}, ...]；非选择题恒为 "[]"
+    options: str = "[]"
     id: int | None = None
 
 

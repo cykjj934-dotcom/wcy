@@ -12,7 +12,8 @@ from apex_math.exceptions import ParseError
 from apex_math.parser import parse_expression
 
 from .function_plot import plot_function
-from .geometry_plot import plot_circle, plot_ellipse
+from .geometry_plot import plot_circle, plot_ellipse, plot_triangle
+from .solid_plot import plot_cuboid, plot_tetrahedron, plot_pyramid, plot_cylinder, plot_sphere
 from .models import PlotResult
 
 # y = ... 或 f(x) = ...（只捕获数学字符，遇到中文/标点即停止）
@@ -26,6 +27,14 @@ _ELLIPSE_RE = re.compile(
     r"x\s*\^?\s*2\s*/\s*([0-9.]+)\s*\+\s*y\s*\^?\s*2\s*/\s*([0-9.]+)\s*=\s*1"
 )
 
+# 新增几何/立体几何正则与关键字
+_TRIANGLE_RE = re.compile(r"(?:三角形|△|▲|Rt△)\s*([A-Z]{3})?")
+_CUBOID_RE = re.compile(r"(?:正方体|长方体|直棱柱|四棱柱)")
+_PYRAMID_RE = re.compile(r"(?:四棱锥|正四棱锥)")
+_TETRAHEDRON_RE = re.compile(r"(?:三棱锥|正三棱锥|四面体)")
+_CYLINDER_RE = re.compile(r"(?:圆柱|圆柱体)")
+_SPHERE_RE = re.compile(r"(?:球|球体)")
+
 
 def extract_function_expr(text: str) -> str | None:
     """从文本中提取函数表达式的右端（``f(x)=`` 或 ``y=`` 之后）。"""
@@ -36,36 +45,49 @@ def extract_function_expr(text: str) -> str | None:
 
 
 def auto_plot(text: str) -> PlotResult | None:
-    """根据题目文本自动生成配图。
-
-    Args:
-        text: 题目文本（含数学表达式）。
-
-    Returns:
-        :class:`PlotResult`；无法识别可绘制内容时返回 None。
-
-    Examples:
-        >>> r = auto_plot("画出 f(x)=x^2-1 的图像")
-        >>> r is not None
-        True
-        >>> r.close()
-    """
+    """根据题目文本自动生成配图。"""
     text = text or ""
 
-    # 1) 椭圆。
+    # 1) 椭圆
     me = _ELLIPSE_RE.search(text)
     if me:
         a2, b2 = float(me.group(1)), float(me.group(2))
         return plot_ellipse(a2**0.5, b2**0.5, title="椭圆配图")
 
-    # 2) 圆（原点）。
+    # 2) 圆（原点）
     mc = _CIRCLE_RE.search(text)
     if mc:
         r2 = float(mc.group(1))
         if r2 > 0:
             return plot_circle((0, 0), r2**0.5, title="圆配图")
 
-    # 3) 函数。
+    # 3) 立体几何：正方体 / 长方体
+    if _CUBOID_RE.search(text):
+        return plot_cuboid(1.2, 1.0, 1.2, title="直棱柱/长方体示意图")
+
+    # 4) 立体几何：四棱锥
+    if _PYRAMID_RE.search(text):
+        return plot_pyramid(2.0, 2.0, sides=4, title="四棱锥示意图")
+
+    # 5) 立体几何：三棱锥 / 四面体
+    if _TETRAHEDRON_RE.search(text):
+        return plot_tetrahedron(2.0, title="三棱锥示意图")
+
+    # 6) 立体几何：圆柱
+    if _CYLINDER_RE.search(text):
+        return plot_cylinder(1.0, 2.0, title="圆柱示意图")
+
+    # 7) 立体几何：球体
+    if _SPHERE_RE.search(text):
+        return plot_sphere(1.5, title="球体示意图")
+
+    # 8) 2D平面几何：三角形
+    mt = _TRIANGLE_RE.search(text)
+    if mt:
+        label = f" ({mt.group(1)})" if mt.group(1) else ""
+        return plot_triangle([(0, 0), (3, 0), (1.5, 2.598)], title=f"三角形{label}示意图")
+
+    # 9) 函数。
     expr = extract_function_expr(text)
     if expr:
         try:
@@ -74,7 +96,7 @@ def auto_plot(text: str) -> PlotResult | None:
         except ParseError:
             return None
 
-    # 4) 整段文本本身就是一个表达式？（含中文的散文不尝试，避免误把文字当符号）
+    # 10) 整段文本本身就是一个表达式？（含中文的散文不尝试，避免误把文字当符号）
     if text.strip() and not _CJK_RE.search(text):
         try:
             parse_expression(text)
@@ -86,9 +108,19 @@ def auto_plot(text: str) -> PlotResult | None:
 
 def can_auto_plot(text: str) -> bool:
     """快速判断文本是否包含可自动配图的内容。"""
-    if _ELLIPSE_RE.search(text or "") or _CIRCLE_RE.search(text or ""):
+    text = text or ""
+    if (
+        _ELLIPSE_RE.search(text)
+        or _CIRCLE_RE.search(text)
+        or _CUBOID_RE.search(text)
+        or _PYRAMID_RE.search(text)
+        or _TETRAHEDRON_RE.search(text)
+        or _CYLINDER_RE.search(text)
+        or _SPHERE_RE.search(text)
+        or _TRIANGLE_RE.search(text)
+    ):
         return True
-    expr = extract_function_expr(text or "")
+    expr = extract_function_expr(text)
     if expr is None:
         return False
     try:

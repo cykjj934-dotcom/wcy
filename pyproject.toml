@@ -1,52 +1,11 @@
 [project]
 name = "project-apex"
-version = "0.3.0"
-description = "Project Apex 深度学习知识引擎 v5 — 整合版：38个业务模块 + 全新 Web UI + Ollama/DeepSeek 双后端"
+version = "0.5.0"
+description = "Project Apex 高中数学学习平台 v5 — 25 个业务模块 + 原生 JS 单页 Web UI + 纯本地 Ollama 推理"
 requires-python = ">=3.12"
 readme = "README.md"
 dependencies = [
-    "apex-config",
-    "apex-logger",
-    "apex-crypto",
-    "apex-db",
-    "apex-backup",
-    "apex-seed",
-    "apex-jobqueue",
-    "apex-math",
-    "apex-deepseek",
-    "apex-parser",
-    "apex-graphics",
-    "apex-links",
-    "apex-graph",
-    "apex-tags",
-    "apex-classifier",
-    "apex-fsrs",
-    "apex-review-scheduler",
-    "apex-xp",
-    "apex-streak",
-    "apex-achievements",
-    "apex-library",
-    "apex-mistakes",
-    "apex-premium",
-    "apex-import",
-    "apex-variant",
-    "apex-socrates",
-    "apex-feynman",
-    "apex-methodology",
-    "apex-review-engine",
-    "apex-mindmap",
-    "apex-io",
-    "apex-backup-ui",
-    "apex-main",
     "apex-web",
-    "apex-math-formula",
-    "apex-adaptive",
-    "apex-ollama",
-    "apex-scraper",
-    "fastapi>=0.138.1",
-    "uvicorn>=0.49.0",
-    "python-multipart>=0.0.32",
-    "websockets>=16.0",
 ]
 
 [tool.uv.workspace]
@@ -59,36 +18,24 @@ members = [
     "apex-seed",
     "apex-jobqueue",
     "apex-math",
-    "apex-deepseek",
-    "apex-parser",
     "apex-graphics",
     "apex-links",
     "apex-graph",
     "apex-tags",
-    "apex-classifier",
     "apex-fsrs",
     "apex-review-scheduler",
     "apex-xp",
-    "apex-streak",
     "apex-achievements",
     "apex-library",
     "apex-mistakes",
-    "apex-premium",
     "apex-import",
     "apex-variant",
-    "apex-socrates",
-    "apex-feynman",
-    "apex-methodology",
     "apex-review-engine",
-    "apex-mindmap",
-    "apex-io",
-    "apex-backup-ui",
     "apex-main",
     "apex-web",
     "apex-math-formula",
     "apex-adaptive",
     "apex-ollama",
-    "apex-scraper",
 ]
 
 [tool.uv.sources]
@@ -100,36 +47,24 @@ apex-backup = { workspace = true }
 apex-seed = { workspace = true }
 apex-jobqueue = { workspace = true }
 apex-math = { workspace = true }
-apex-deepseek = { workspace = true }
-apex-parser = { workspace = true }
 apex-graphics = { workspace = true }
 apex-links = { workspace = true }
 apex-graph = { workspace = true }
 apex-tags = { workspace = true }
-apex-classifier = { workspace = true }
 apex-fsrs = { workspace = true }
 apex-review-scheduler = { workspace = true }
 apex-xp = { workspace = true }
-apex-streak = { workspace = true }
 apex-achievements = { workspace = true }
 apex-library = { workspace = true }
 apex-mistakes = { workspace = true }
-apex-premium = { workspace = true }
 apex-import = { workspace = true }
 apex-variant = { workspace = true }
-apex-socrates = { workspace = true }
-apex-feynman = { workspace = true }
-apex-methodology = { workspace = true }
 apex-review-engine = { workspace = true }
-apex-mindmap = { workspace = true }
-apex-io = { workspace = true }
-apex-backup-ui = { workspace = true }
 apex-main = { workspace = true }
 apex-web = { workspace = true }
 apex-math-formula = { workspace = true }
 apex-adaptive = { workspace = true }
 apex-ollama = { workspace = true }
-apex-scraper = { workspace = true }
 
 [dependency-groups]
 dev = [
@@ -147,35 +82,23 @@ testpaths = [
     "apex-seed/tests",
     "apex-jobqueue/tests",
     "apex-math/tests",
-    "apex-deepseek/tests",
-    "apex-parser/tests",
     "apex-graphics/tests",
     "apex-links/tests",
     "apex-graph/tests",
     "apex-tags/tests",
-    "apex-classifier/tests",
     "apex-fsrs/tests",
     "apex-review-scheduler/tests",
     "apex-xp/tests",
-    "apex-streak/tests",
     "apex-achievements/tests",
     "apex-library/tests",
     "apex-mistakes/tests",
-    "apex-premium/tests",
     "apex-import/tests",
     "apex-variant/tests",
-    "apex-socrates/tests",
-    "apex-feynman/tests",
-    "apex-methodology/tests",
     "apex-review-engine/tests",
-    "apex-mindmap/tests",
-    "apex-io/tests",
-    "apex-backup-ui/tests",
     "apex-main/tests",
     "apex-math-formula/tests",
     "apex-adaptive/tests",
     "apex-ollama/tests",
-    "apex-scraper/tests",
     "apex-web/tests",
 ]
 addopts = "-q --import-mode=importlib"

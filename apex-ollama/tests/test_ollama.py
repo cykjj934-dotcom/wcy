@@ -32,26 +32,3 @@ class TestOllamaClient:
         client = OllamaClient(timeout=1)
         with patch("httpx.get", side_effect=httpx.ConnectError("Connection refused")):
             assert client.list_models() == []
-
-
-class TestLLMRouter:
-    """LLMRouter 路由逻辑测试。"""
-
-    def test_router_construction(self):
-        """路由器构建不崩溃。"""
-        from apex_config import AppConfig
-        from apex_ollama import LLMRouter
-
-        config = AppConfig()
-        router = LLMRouter(config)
-        assert router.config is config
-
-    def test_ollama_availability_check(self):
-        """离线时检查应返回 False。"""
-        from apex_config import AppConfig
-        from apex_ollama import LLMRouter
-
-        config = AppConfig()
-        router = LLMRouter(config)
-        with patch("httpx.get", side_effect=httpx.ConnectError("Connection refused")):
-            assert not router.is_ollama_available()

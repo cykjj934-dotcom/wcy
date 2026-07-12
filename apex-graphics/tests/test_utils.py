@@ -39,14 +39,14 @@ def test_main_symbol_prefers_x() -> None:
 
 def test_sample_constant_function() -> None:
     x = sp.Symbol("x")
-    xs, ys = sample(sp.Integer(5), x, -2, 2, 10)
+    xs, ys, _ = sample(sp.Integer(5), x, -2, 2, 10)
     assert len(ys) == 10
     assert np.allclose(ys, 5.0)
 
 
 def test_sample_with_singularity() -> None:
     x = sp.Symbol("x")
-    xs, ys = sample(1 / x, x, -2, 2, 51)  # x=0 处无定义 -> NaN
+    xs, ys, _ = sample(1 / x, x, -2, 2, 51)  # x=0 处无定义 -> NaN
     assert np.isnan(ys).any()
 
 

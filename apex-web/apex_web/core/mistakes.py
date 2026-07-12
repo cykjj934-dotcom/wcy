@@ -13,13 +13,14 @@ def mistakes_data(db: Database) -> dict[str, Any]:
     import apex_mistakes as m
 
     qids = safe_call(lambda: m.mistake_question_ids(db), [])
-    by_type = safe_call(lambda: m.error_type_distribution(db), {})
-    weak = safe_call(lambda: m.weak_points(db), [])
+    stats = safe_call(lambda: m.mistake_stats(db), None)
+    by_type = stats.by_error_type if stats else {}
+    weak_list = safe_call(lambda: m.get_weak_points(db), [])
 
     return {
         "count": len(qids),
         "by_error_type": [{"type": k, "count": v} for k, v in (by_type or {}).items()],
-        "weak_points": [{"name": k, "weight": v} for k, v in (weak or {}).items()],
+        "weak_points": [{"name": w.name, "weight": w.mistake_count} for w in weak_list],
     }
 
 
@@ -45,9 +46,3 @@ def priority_mistakes(db: Database, data: dict[str, Any] | None = None) -> list[
         })
     out.sort(key=lambda x: x["priority"], reverse=True)
     return out
-
-
-def root_cause(db: Database, qid: int) -> list[dict[str, Any]]:
-    import apex_mistakes as m
-
-    return safe_call(lambda: m.root_cause(db, qid), [])

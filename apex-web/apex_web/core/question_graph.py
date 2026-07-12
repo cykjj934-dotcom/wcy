@@ -11,7 +11,6 @@ import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 import numpy as np
-from sympy import sympify, Symbol, lambdify
 
 plt.rcParams['font.sans-serif'] = ['PingFang SC', 'Hiragino Sans GB', 'Arial Unicode MS', 'STHeiti', 'DejaVu Sans']
 plt.rcParams['axes.unicode_minus'] = False
@@ -62,6 +61,8 @@ def _find_expr(text: str) -> str | None:
 def _sympy_to_numpy(expr_str: str):
     """把表达式字符串转为 numpy 兼容函数。"""
     import sympy as sp
+    from apex_math import parse_expression
+
     s = expr_str
     # 去掉所有 backslash (LaTeX 命令)
     s = s.replace('\\', '')
@@ -79,14 +80,14 @@ def _sympy_to_numpy(expr_str: str):
     if 'e**' in s or 'e^' in s:
         s = re.sub(r'e\*\*([\w\(]+)', r'exp(\1)', s)
     try:
-        x = Symbol('x')
-        expr = sp.sympify(s, locals={'e': sp.E, 'pi': sp.pi, 'E': sp.E, 'Pi': sp.pi, 'PI': sp.pi})
-        return lambdify(x, expr, 'numpy')
+        x = sp.Symbol('x')
+        expr = parse_expression(s, evaluate=False)
+        return sp.lambdify(x, expr, 'numpy')
     except Exception:
         try:
-            x = Symbol('x')
-            expr = sp.sympify(expr_str.replace('\\', ''), locals={'e': sp.E, 'pi': sp.pi})
-            return lambdify(x, expr, 'numpy')
+            x = sp.Symbol('x')
+            expr = parse_expression(expr_str.replace('\\', ''), evaluate=False)
+            return sp.lambdify(x, expr, 'numpy')
         except Exception:
             return None
 

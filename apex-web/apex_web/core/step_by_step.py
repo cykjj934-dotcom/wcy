@@ -82,12 +82,13 @@ def _cache_steps(db: Database, question_id: int, steps: list[dict[str, Any]]) ->
     import json
     now = __import__("datetime").datetime.now().isoformat()
 
+    # apex-db 连接为自动提交模式；此前误调不存在的 db.commit() 抛 AttributeError
+    # 被上层静默吞掉，导致分步解析缓存从未真正写入过。
     db.execute(
         "INSERT INTO solutions (question_id, method_name, method_type, key_steps, created_at) "
         "VALUES (?, ?, 'step-by-step', ?, ?)",
         (question_id, "分步解析", json.dumps(steps, ensure_ascii=False), now),
     )
-    db.commit()
 
 
 # ── AI 生成 ────────────────────────────────────────────────────────

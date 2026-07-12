@@ -50,6 +50,7 @@ class PracticeSession(BaseModel):
 class AnswerRequest(BaseModel):
     qid: int
     answer: str
+    duration_seconds: float | None = None  # 前端上报的单题作答用时，驱动专注力指标的节奏项
 
 
 class AnswerFeedback(BaseModel):
@@ -61,6 +62,11 @@ class AnswerFeedback(BaseModel):
     standard_answer: str
     xp: int = 0
     graph_image: str | None = None  # base64 png for function graph display
+    question_type: str | None = None      # 选择题判分时回带题型
+    partial: bool = False                 # 多选漏选（按高考规则可得部分分）
+    fsrs_interval_days: float | None = None  # FSRS 排程：下次复习间隔（天）
+    fsrs_next_review: str | None = None      # FSRS 排程：下次复习日期（YYYY-MM-DD）
+    need_ai_grading: bool = False            # 解答题：需前端续调 /practice/grade-solution
 
 
 class ChatMessage(BaseModel):
@@ -103,9 +109,8 @@ class ReviewItem(BaseModel):
 
 
 class SettingsUpdate(BaseModel):
-    deepseek_key: str | None = None
     daily_xp_goal: int | None = None
     theme: str | None = None
     ollama_model: str | None = None
-    prefer_local: bool | None = None
     show_reasoning: str | None = None
+    gaokao_year: int | None = None  # 0 = 按年级自动推算

@@ -24,13 +24,4 @@ class TestPeriodMethodology:
         principles = extract_period_methodology(review_db, Period.for_month(2026, 1))
         assert len(principles) >= 2  # 通用原则兜底
 
-    def test_ai_principles(self, review_db: Database, make_client) -> None:
-        client = make_client([["AI原则一", "AI原则二", "AI原则三"]])
-        principles = extract_period_methodology(review_db, Period.for_week(REF_DATE), client=client)
-        assert principles == ["AI原则一", "AI原则二", "AI原则三"]
 
-    def test_ai_failure_keeps_local(self, review_db: Database, make_client) -> None:
-        principles = extract_period_methodology(
-            review_db, Period.for_week(REF_DATE), client=make_client([])
-        )
-        assert any("定义域优先" in p for p in principles)

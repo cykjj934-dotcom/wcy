@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import time
 from datetime import date
 
 import pytest
@@ -17,7 +16,6 @@ from apex_review_engine import (
     error_frequency,
     generate_handbook,
     generate_monthly_review,
-    generate_quarterly_review,
     generate_weekly_review,
     get_weekly_history,
     latest_weekly,
@@ -109,24 +107,7 @@ class TestHandbook:
         md = render_handbook_markdown(hb)
         assert "个人避坑手册" in md and "高频错误" in md and "避坑口诀" in md
 
-    def test_ai_enrichment(self, review_db: Database, make_client) -> None:
-        # generate_handbook 先调方法论提炼（需 list），再调避坑增强（需 dict）。
-        methodology_payload = ["AI方法论一", "AI方法论二"]
-        enrich_payload = {
-            "errors": [{"error_type": "概念错误", "root_cause": "AI根因", "avoidance": "AI口诀"}],
-            "next_focus": ["AI下期重点"],
-        }
-        client = make_client([methodology_payload, enrich_payload])
-        hb = generate_handbook(review_db, Period.for_week(REF_DATE), client=client)
-        assert hb.source == "ai"
-        concept = next(e for e in hb.top_errors if e.error_type == "概念错误")
-        assert concept.avoidance == "AI口诀"
-        assert hb.next_focus == ["AI下期重点"]
 
-
-# ---------------------------------------------------------------------------
-# 周复盘
-# ---------------------------------------------------------------------------
 class TestWeeklyReview:
     def test_generate_and_persist(self, review_db: Database) -> None:
         review = generate_weekly_review(review_db, reference_date=REF_DATE)
@@ -153,24 +134,8 @@ class TestWeeklyReview:
         review2 = generate_weekly_review(review_db, reference_date=REF_DATE)
         assert isinstance(review2.mastery_changes, list)
 
-    def test_submit_job(self, review_db: Database, job_manager) -> None:
-        job_id = generate_weekly_review and __import__("apex_review_engine").submit_weekly_job(
-            review_db, reference_date=REF_DATE
-        )
-        for _ in range(200):
-            job = job_manager.get_job(job_id)
-            if job and job.status.is_terminal:
-                break
-            time.sleep(0.05)
-        job = job_manager.get_job(job_id)
-        assert job.status.value == "completed"
-        assert job.result_data["total"] == 4
 
-
-# ---------------------------------------------------------------------------
-# 月 / 季度复盘
-# ---------------------------------------------------------------------------
-class TestMonthlyQuarterly:
+class TestMonthly:
     def test_monthly(self, review_db: Database) -> None:
         review = generate_monthly_review(review_db, 2026, 6)
         assert review.period.label == "2026 年 6 月"
@@ -181,15 +146,7 @@ class TestMonthlyQuarterly:
         with pytest.raises(InvalidPeriodError):
             generate_monthly_review(review_db, 2026, 13)
 
-    def test_quarterly(self, review_db: Database) -> None:
-        review = generate_quarterly_review(review_db, 2026, 2)
-        assert review.period.label == "2026 年 Q2"
-        assert "完整性" in review.content_markdown
-        assert len(review.trend) == 3  # 三个月
 
-    def test_quarterly_invalid(self, review_db: Database) -> None:
-        with pytest.raises(InvalidPeriodError):
-            generate_quarterly_review(review_db, 2026, 0)
 
     def test_monthly_history(self, review_db: Database) -> None:
         from apex_review_engine import get_monthly_history, latest_monthly
@@ -198,30 +155,4 @@ class TestMonthlyQuarterly:
         assert len(get_monthly_history(review_db)) == 1
         assert latest_monthly(review_db) is not None
 
-    def test_quarterly_history(self, review_db: Database) -> None:
-        from apex_review_engine import get_quarterly_history
 
-        generate_quarterly_review(review_db, 2026, 2)
-        assert len(get_quarterly_history(review_db)) == 1
-
-    def test_monthly_job(self, review_db: Database, job_manager) -> None:
-        from apex_review_engine import submit_monthly_job
-
-        job_id = submit_monthly_job(review_db, 2026, 6)
-        for _ in range(200):
-            job = job_manager.get_job(job_id)
-            if job and job.status.is_terminal:
-                break
-            time.sleep(0.05)
-        assert job_manager.get_job(job_id).status.value == "completed"
-
-    def test_quarterly_job(self, review_db: Database, job_manager) -> None:
-        from apex_review_engine import submit_quarterly_job
-
-        job_id = submit_quarterly_job(review_db, 2026, 2)
-        for _ in range(200):
-            job = job_manager.get_job(job_id)
-            if job and job.status.is_terminal:
-                break
-            time.sleep(0.05)
-        assert job_manager.get_job(job_id).status.value == "completed"

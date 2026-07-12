@@ -9,7 +9,6 @@ from apex_db.crud import _engine as E
 from apex_db.crud import questions as questions_crud
 from apex_db.crud import reviews as reviews_crud
 from apex_db.models import Attempt, Review
-from apex_feynman import FeynmanRecorder
 from apex_graph import knowledge_mastery as _kn_mastery
 
 from .models import FrequentError, Overview, Period, PeriodType, ReviewResult
@@ -50,34 +49,24 @@ def _new_knowledge(db: Database, attempts: list[Attempt]) -> int:
     return len(rows)
 
 
-def compute_overview(
-    db: Database, period: Period, *, recorder: FeynmanRecorder | None = None
-) -> Overview:
+def compute_overview(db: Database, period: Period) -> Overview:
     """统计本期学习概览。
 
     Args:
         db: 数据库。
         period: 复盘周期。
-        recorder: 可选费曼记录器（统计费曼输出次数）；缺省自动构建。
 
     Returns:
         :class:`Overview`。
     """
     attempts = period_attempts(db, period)
     correct = sum(1 for a in attempts if a.is_correct)
-    recorder = recorder or FeynmanRecorder(db)
-    feynman_count = sum(
-        1
-        for r in recorder.get_records()
-        if period.start_iso <= (r.created_at[:10] or "") <= period.end_iso
-    )
     return Overview(
         total=len(attempts),
         correct=correct,
         wrong=len(attempts) - correct,
         new_questions=_new_questions(db, period),
         new_knowledge=_new_knowledge(db, attempts),
-        feynman_count=feynman_count,
     )
 
 
