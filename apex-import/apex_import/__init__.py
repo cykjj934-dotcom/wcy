@@ -1,26 +1,26 @@
-"""apex-import — Project Apex 文档导入解析。
+"""apex-import — Project Apex 文档文本解析。
 
-从 Word / 文本 / Markdown 导入题目，自动解析、拆分、结构化、批量入库，
-支持导入预览、错误报告、历史与回滚。
+把粘贴文本 / txt / md 中的题目切分为结构化条目（题干/选项/答案），
+供 apex-web 的文档导入（core/doc_import.py）做预览与入库。
+
+v5.7 起本包只保留解析层：批量入库/历史回滚/Word 解析已移除——
+入库走 apex-web 自己的 doc_import 管线（查重 + AI 增强 + 自动配图），
+docx/pdf 的文本抽取也由 doc_import 完成。
 
 典型用法::
 
-    from apex_import import preview_import, commit_preview, import_batch
-    preview = preview_import("题库.md")          # 预览（可编辑）
-    result = commit_preview(db, preview)         # 确认导入
-    print(result.error_report())
+    from apex_import import parse_text
+    questions = parse_text(raw_text)
 """
 
 from __future__ import annotations
 
-from .batch import commit_preview, import_batch, import_raw_questions
 from .exceptions import (
     ImportError_,
     ImportRecordNotFoundError,
     ParseError,
     UnsupportedFormatError,
 )
-from .history import ImportHistory
 from .models import (
     FailReason,
     ImportFailure,
@@ -30,15 +30,12 @@ from .models import (
     RawQuestion,
     looks_like_placeholder,
 )
-from .preview import detect_format, parse_file, preview_import
 from .text_parser import parse_exam_document, parse_markdown, parse_text
-from .word_parser import extract_docx_text, parse_word_doc
 
 __all__ = [
     "FailReason",
     "ImportError_",
     "ImportFailure",
-    "ImportHistory",
     "ImportPreview",
     "ImportRecord",
     "ImportRecordNotFoundError",
@@ -46,18 +43,10 @@ __all__ = [
     "ParseError",
     "RawQuestion",
     "UnsupportedFormatError",
-    "commit_preview",
-    "detect_format",
-    "extract_docx_text",
-    "import_batch",
-    "import_raw_questions",
     "looks_like_placeholder",
     "parse_exam_document",
-    "parse_file",
     "parse_markdown",
     "parse_text",
-    "parse_word_doc",
-    "preview_import",
 ]
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"

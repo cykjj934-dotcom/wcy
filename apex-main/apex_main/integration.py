@@ -12,13 +12,12 @@ from apex_logger import get_logger
 _logger = get_logger("apex.main")
 
 # 各功能子系统对应的包名（用于健康检查的可用性探测）。
+# v5.7 死包手术：jobqueue/library/links/tags/backup 已整删。
 SUBSYSTEMS: tuple[str, ...] = (
-    "apex_config", "apex_logger", "apex_crypto", "apex_db", "apex_backup", "apex_seed",
-    "apex_jobqueue", "apex_math", "apex_math_formula", "apex_graphics",
-    "apex_links", "apex_graph", "apex_tags", "apex_fsrs",
-    "apex_review_scheduler", "apex_xp", "apex_achievements",
-    "apex_library", "apex_mistakes", "apex_import",
-    "apex_variant", "apex_review_engine",
+    "apex_config", "apex_logger", "apex_crypto", "apex_db", "apex_seed",
+    "apex_math", "apex_math_formula", "apex_graphics", "apex_graph",
+    "apex_fsrs", "apex_review_scheduler", "apex_xp", "apex_achievements",
+    "apex_mistakes", "apex_import", "apex_variant", "apex_review_engine",
     "apex_adaptive", "apex_ollama",
 )
 

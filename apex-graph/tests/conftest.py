@@ -6,12 +6,13 @@ from typing import Iterator
 
 import pytest
 
+from datetime import datetime, timezone
+
 from apex_db import Database, migrate
 from apex_db.crud import attempts as attempts_crud
 from apex_db.crud import knowledge as knowledge_crud
 from apex_db.crud import questions as questions_crud
 from apex_db.models import Attempt, KnowledgeTag, Question
-from apex_links import LinkManager
 
 
 @pytest.fixture()
@@ -50,10 +51,17 @@ def graph_db(db: Database) -> Database:
     questions_crud.record_review(db, q3, correct=False)
     attempts_crud.create(db, Attempt(question_id=q1, is_correct=True))
 
-    mgr = LinkManager(db)
-    mgr.add_link(q1, q2, "同考点", strength=0.7)
-    mgr.add_link(q2, q3, "进阶", strength=0.6)
-    mgr.add_link(q1, q3, "进阶", strength=0.5)
+    _now = datetime.now(timezone.utc).isoformat()
+    for _f, _t, _type, _str in [
+        (q1, q2, "同考点", 0.7),
+        (q2, q3, "进阶", 0.6),
+        (q1, q3, "进阶", 0.5),
+    ]:
+        db.execute(
+            "INSERT INTO links (from_question_id, to_question_id, link_type, strength, created_at, is_auto) "
+            "VALUES (?, ?, ?, ?, ?, 0)",
+            (_f, _t, _type, _str, _now),
+        )
 
     db._ids = {"q1": q1, "q2": q2, "q3": q3, "q4": q4,  # type: ignore[attr-defined]
                "k_d": k_d, "k_m": k_m, "k_t": k_t}

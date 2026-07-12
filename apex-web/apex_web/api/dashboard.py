@@ -84,25 +84,3 @@ async def get_today_plan() -> dict[str, Any]:
     return today_plan(get_db())
 
 
-@router.post("/goal")
-async def set_learning_goal(goal: dict[str, Any]):
-    """设置自定义当日知识点选题目标。"""
-    import json as _json
-    from apex_db.crud.reviews import set_config
-
-    db = get_db()
-    topic = goal.get("topic", "")
-    count = goal.get("count", 5)
-    set_config(db, "daily_learning_goal", _json.dumps({"topic": topic, "count": count}))
-    return {"ok": True}
-
-
-@router.get("/goal")
-async def get_learning_goal():
-    """获取自定义当日知识点选题目标。"""
-    import json as _json
-    from apex_db.crud.reviews import get_config as get_cfg
-
-    db = get_db()
-    raw = get_cfg(db, "daily_learning_goal", "")
-    return _json.loads(raw) if raw else {"topic": "", "count": 5}

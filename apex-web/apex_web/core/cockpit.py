@@ -1,10 +1,11 @@
-"""AI 训练舱路由引擎 —— 全本地 Ollama 推理、SymPy 给数学最终裁决。
+"""AI 训练舱路由引擎 —— API 优先、本地兜底，SymPy 给数学最终裁决。
 
-设计原则（云服务器 RTX 4090 24GB，零外部 API）::
+设计原则（v5.7 API 优先架构）::
 
-  数学"对不对"          → SymPy（apex-math）      永远裁决：精确、瞬时、0 成本
-  出题 / 讲解 / 对话 / 判题措辞 → 本地 qwen3:30b-a3b   默认主力：MoE 3B 激活，速度快、数学与中文双强
-  主力不可用时           → deepseek-r1:14b → gemma  逐级降级，全部走本地 Ollama
+  数学“对不对”          → SymPy（apex-math）      永远裁决：精确、瞬时、0 成本
+  配置了 API Key 时      → 外部 API（strong/fast 分槽）  默认主力：质量高、延迟低
+  本地 Ollama            → 断网/超预算/调用失败时的兆底引擎
+  主力不可用时           → 逐级降级：workhorse → R1 → Gemma
 
 v5.2 增强：
   * 响应缓存：相同 prompt → 命中缓存直接返回，节省 Token + 降低延迟
@@ -276,7 +277,12 @@ def _sympy_equiv(correct: str, student: str) -> bool | None:
 
 
 class AIRouter:
-    """AI 模型智能路由器（本地 Ollama 优先 + 可选外部 API 溢出 + SymPy 兜底）。
+    """AI 模型智能路由器（API 优先 + 本地 Ollama 兆底 + SymPy 兜底）。
+
+    v5.7：默认 API 优先——配置了 Key 即走外部 API（strong/fast 分槽），
+    本地 Ollama 仅作断网/超预算/调用失败时的兆底。
+    ``prefer_local_model=True`` 时回到 v5.6 语义：本地优先，仅排队
+    溢出或 Ollama 离线才切 API。
 
     v5.2 增强：
       - ResponseCache：相同 prompt 命中缓存直接返回
@@ -728,13 +734,19 @@ class AIRouter:
             return m.group(1)
         return text
 
-    def free_chat(self, difficulty: int, message: str) -> dict[str, Any]:
-        """自由问答。对话场景才做注入拦截（判题场景不拦，见 _truncate 说明）。"""
+    def free_chat(self, difficulty: int, message: str, *,
+                  task_type: str = "chat") -> dict[str, Any]:
+        """自由问答。对话场景才做注入拦截（判题场景不拦，见 _truncate 说明）。
+
+        Args:
+            task_type: 任务类型，影响路由槽位。默认 "chat" 走 strong 槽；
+                       传 "enrich" 等可走 fast 槽以节省成本。
+        """
         if self._looks_like_injection(message):
             return {"reply": "我只回答数学学习相关的问题，换个数学问题试试！",
                     "reasoning": "", "finished": False, "decision": None}
         clean_message = self._truncate(message)
-        decision = self.decide(difficulty, clean_message, task_type="chat")
+        decision = self.decide(difficulty, clean_message, task_type=task_type)
         if not decision.usable:
             return {"reply": f"⚠️ {decision.reason}", "reasoning": "", "finished": False, "decision": decision}
         text, reasoning = self._complete(
@@ -1040,9 +1052,23 @@ class AIRouter:
         path = self._api_cost_file()
         if path.exists():
             try:
-                self._cost_data = json.loads(path.read_text(encoding="utf-8"))
+                loaded = json.loads(path.read_text(encoding="utf-8"))
             except Exception:  # noqa: BLE001
-                self._cost_data = {}
+                loaded = {}
+            # 旧格式兼容：v5.6 及更早的 api_usage.json 是日期 key 扁平结构
+            # 形如 {"2026-07-03": 0.026, ...}，新代码期望月度聚合结构。
+            if loaded and "month" not in loaded:
+                # 检测是否全是日期 key（旧格式）
+                is_legacy = all(
+                    isinstance(v, (int, float))
+                    for k, v in loaded.items()
+                    if k and k[0].isdigit()
+                )
+                if is_legacy:
+                    # 重置为新格式空结构（旧数据精度损失可接受）
+                    loaded = {}
+                    self._save_api_cost(loaded)
+            self._cost_data = loaded
         else:
             self._cost_data = {}
         return self._cost_data

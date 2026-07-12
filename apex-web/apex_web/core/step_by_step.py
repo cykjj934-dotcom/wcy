@@ -127,7 +127,7 @@ def _ai_generate_steps(
 4. 最后一步的 result 应对齐参考答案"""
 
     try:
-        result = router.free_chat(diff_level, prompt)
+        result = router.free_chat(diff_level, prompt, task_type="enrich")
         reply = result.get("reply", "")
         return _parse_json_steps(reply)
     except RuntimeError:

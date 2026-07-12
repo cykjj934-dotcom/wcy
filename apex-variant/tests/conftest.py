@@ -23,21 +23,6 @@ def db() -> Iterator[Database]:
     database.close()
 
 
-@pytest.fixture()
-def job_manager(db: Database) -> Iterator[Any]:
-    """每个测试用独立的任务管理器（自带 :memory: 任务库），避免全局单例跨测试污染。
-
-    任务库与业务 ``db`` 分离：``shutdown(wait=True)`` 只关自己的任务库并 join 工作线程，
-    不会误关业务 db；且在 db 夹具拆除之前 join，杜绝「关库后后台线程仍在写」的竞态。
-    """
-    from apex_jobqueue import JobManager, set_default_manager
-
-    manager = JobManager(db_path=":memory:", max_workers=2)
-    set_default_manager(manager)
-    yield manager
-    manager.shutdown(wait=True)
-    set_default_manager(JobManager(db_path=":memory:", max_workers=1))
-
 
 @pytest.fixture()
 def original_id(db: Database) -> int:

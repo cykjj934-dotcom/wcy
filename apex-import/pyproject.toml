@@ -6,7 +6,6 @@ requires-python = ">=3.12"
 readme = "README.md"
 dependencies = [
     "apex-db",
-    "apex-library",
     "apex-logger",
     "python-docx>=1.0",
 ]

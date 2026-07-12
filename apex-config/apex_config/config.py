@@ -87,11 +87,22 @@ def _env_value(env_var: str) -> str | None:
     return val
 
 
-def _migrate_legacy_fields(raw: dict[str, Any]) -> dict[str, Any]:
+def _migrate_legacy_fields(raw: dict[str, Any]) -> tuple[dict[str, Any], bool]:
     """把 v5.6 及更早的 deepseek_* 配置迁移到统一的 api_* 字段。
 
     幂等：新字段已有值时绝不覆盖；迁移后删除全部旧键，避免二次迁移。
+
+    Returns:
+        (raw, changed): changed 为 True 表示做了迁移修改，调用方应回写磁盘。
     """
+    changed = False
+    has_legacy = any(
+        key in raw
+        for key in (
+            "deepseek_api_key", "deepseek_base_url", "deepseek_model",
+            "deepseek_timeout", "deepseek_max_retries", "deepseek_enable_thinking",
+        )
+    )
     if raw.get("deepseek_api_key") and not raw.get("api_key"):
         raw["api_key"] = raw["deepseek_api_key"]
     legacy_model = raw.get("deepseek_model")
@@ -109,8 +120,16 @@ def _migrate_legacy_fields(raw: dict[str, Any]) -> dict[str, Any]:
         "deepseek_api_key", "deepseek_base_url", "deepseek_model",
         "deepseek_timeout", "deepseek_max_retries", "deepseek_enable_thinking",
     ):
-        raw.pop(key, None)
-    return raw
+        if raw.pop(key, None) is not None:
+            changed = True
+
+    # v5.7 API 优先翻转：存量用户（有 deepseek_* 残留）的 prefer_local_model
+    # 可能为 true（旧默认），强制设为 false 以匹配新的 API 优先语义。
+    if has_legacy and raw.get("prefer_local_model"):
+        raw["prefer_local_model"] = False
+        changed = True
+
+    return raw, changed
 
 
 def _apply_env_overrides(config: AppConfig) -> AppConfig:
@@ -171,7 +190,7 @@ def load_config(data_dir: Path | None = None) -> AppConfig:
             raw = loaded
 
     # v5.6 → v5.7 旧字段迁移（deepseek_* → api_*）。
-    raw = _migrate_legacy_fields(raw)
+    raw, migration_changed = _migrate_legacy_fields(raw)
 
     # 始终以传入/解析出的 data_dir 为准，保证路径派生一致。
     raw.setdefault("data_dir", str(base_dir))
@@ -198,6 +217,9 @@ def load_config(data_dir: Path | None = None) -> AppConfig:
 
     # 首次运行：落盘一份默认配置，方便用户后续编辑。
     if not cfg_path.exists():
+        _write_config_file(config, cfg_path)
+    elif migration_changed:
+        # 迁移后回写清理后的配置，清除磁盘上的 deepseek_* 残留。
         _write_config_file(config, cfg_path)
 
     return config

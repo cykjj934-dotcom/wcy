@@ -490,7 +490,7 @@ def generate_counterexample(question_content: str, standard_answer: str, user_an
 }}
 """
     try:
-        result = router.free_chat(difficulty=3, message=prompt)
+        result = router.free_chat(difficulty=3, message=prompt, task_type="enrich")
         reply = result.get("reply", "")
         import json, re
         match = re.search(r"\{[\s\S]*\}", reply)
@@ -525,7 +525,7 @@ def get_cmo_mindmap(content: str, category: str) -> str:
 [精炼的思维破局点分析，说明如何打破本题的机械联想]
 """
     try:
-        result = router.free_chat(difficulty=4, message=prompt)
+        result = router.free_chat(difficulty=4, message=prompt, task_type="enrich")
         return result.get("reply", "CMO思维导图生成中...")
     except Exception:
         return "CMO思维导图暂不可用。"
