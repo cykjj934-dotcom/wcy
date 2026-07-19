@@ -1,8 +1,8 @@
 """apex-review-engine — Project Apex 复盘引擎。
 
 将零散错题梳理成系统化解题方法论的复盘引擎：周/月周期性复盘、个人避坑手册、
-三维动态知识图谱、薄弱点自动推送、方法论提炼。纯统计模板生成——数据驱动、
-确定性、瞬时，每条建议都具体可执行。
+薄弱点自动推送、方法论提炼。纯统计模板生成——数据驱动、确定性、瞬时，
+每条建议都具体可执行。
 
 典型用法::
 
@@ -14,15 +14,6 @@
 from __future__ import annotations
 
 from .exceptions import InvalidPeriodError, ReviewEngineError, ReviewNotFoundError
-from .knowledge_graph import (
-    build_mastery_graph,
-    graph_summary,
-    graph_with_pushes,
-    render_graph_html,
-    render_graph_mermaid,
-    save_graph_html,
-    weak_nodes,
-)
 from .methodology import extract_period_methodology
 from .mistake_book import (
     compute_mastery_changes,
@@ -77,7 +68,6 @@ __all__ = [
     "TrendPoint",
     "WeakPointPush",
     "analyze_weak_points",
-    "build_mastery_graph",
     "compute_mastery_changes",
     "compute_overview",
     "error_frequency",
@@ -87,8 +77,6 @@ __all__ = [
     "generate_weekly_review",
     "get_monthly_history",
     "get_weekly_history",
-    "graph_summary",
-    "graph_with_pushes",
     "latest_monthly",
     "latest_weekly",
     "mastery_level",
@@ -96,11 +84,7 @@ __all__ = [
     "period_attempts",
     "push_for_weak_points",
     "recommend_path",
-    "render_graph_html",
-    "render_graph_mermaid",
     "render_handbook_markdown",
-    "save_graph_html",
-    "weak_nodes",
 ]
 
 __version__ = "0.2.0"

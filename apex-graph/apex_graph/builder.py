@@ -1,8 +1,12 @@
-"""图谱数据构建：从数据库构建题目图谱、知识点图谱、混合图谱。"""
+"""图谱数据构建：从数据库构建题目图谱、知识点图谱、混合图谱。
+
+掌握度计算全链路批量化：每个 build_* 只发起常数条 SQL（与题目/知识点数量无关）。
+"""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Iterable
 
 from apex_db import Database
 
@@ -21,58 +25,83 @@ class GraphFilter:
     """图谱筛选条件。"""
 
     category: str | None = None
-    min_difficulty: float | None = None
-    max_difficulty: float | None = None
-    tag_id: int | None = None
+
+
+def _placeholders(count: int) -> str:
+    return ", ".join("?" * count)
+
+
+def _question_masteries(db: Database, question_ids: Iterable[int]) -> dict[int, float]:
+    """批量计算题目掌握度，语义与单题版 :func:`question_mastery` 完全一致。
+
+    至多两条 SQL（memory_states 一次、questions 一次），返回 ``{question_id: mastery}``；
+    没有任何记录的题目不出现在结果中（调用方按 0.0 处理）。
+    """
+    ids = list({int(i) for i in question_ids})
+    if not ids:
+        return {}
+    scores: dict[int, float] = {}
+    for r in db.query_all(
+        f"SELECT question_id, retrievability FROM memory_states "
+        f"WHERE question_id IN ({_placeholders(len(ids))})",
+        tuple(ids),
+    ):
+        # retrievability 为空/0 时回退到正确率，与单题语义一致。
+        if r["retrievability"]:
+            scores[int(r["question_id"])] = max(0.0, min(1.0, float(r["retrievability"])))
+    remaining = [i for i in ids if i not in scores]
+    if remaining:
+        for r in db.query_all(
+            f"SELECT id, review_count, correct_count FROM questions "
+            f"WHERE id IN ({_placeholders(len(remaining))})",
+            tuple(remaining),
+        ):
+            if r["review_count"]:
+                scores[int(r["id"])] = round(r["correct_count"] / r["review_count"], 4)
+    return scores
+
+
+def _knowledge_masteries(db: Database, knowledge_ids: Iterable[int]) -> dict[int, float]:
+    """批量计算知识点掌握度，语义与单知识点版 :func:`knowledge_mastery` 完全一致。
+
+    常数条 SQL：知识点-题目关联一次 + 题目掌握度批量（至多两条）。
+    没有关联题目的知识点不出现在结果中（调用方按 0.0 处理）。
+    """
+    ids = list({int(i) for i in knowledge_ids})
+    if not ids:
+        return {}
+    grouped: dict[int, list[int]] = {}
+    for r in db.query_all(
+        f"SELECT knowledge_id, question_id FROM question_knowledge "
+        f"WHERE knowledge_id IN ({_placeholders(len(ids))})",
+        tuple(ids),
+    ):
+        grouped.setdefault(int(r["knowledge_id"]), []).append(int(r["question_id"]))
+    all_qids = {qid for qids in grouped.values() for qid in qids}
+    qm = _question_masteries(db, all_qids)
+    return {
+        kid: round(sum(qm.get(qid, 0.0) for qid in qids) / len(qids), 4)
+        for kid, qids in grouped.items()
+    }
 
 
 def question_mastery(db: Database, question_id: int) -> float:
     """计算某题掌握度 0-1：优先用 FSRS 可提取性，否则用正确率。"""
-    row = db.query_one(
-        "SELECT retrievability FROM memory_states WHERE question_id = ?", (question_id,)
-    )
-    if row is not None and row["retrievability"]:
-        return max(0.0, min(1.0, float(row["retrievability"])))
-    q = db.query_one(
-        "SELECT review_count, correct_count FROM questions WHERE id = ?", (question_id,)
-    )
-    if q and q["review_count"]:
-        return round(q["correct_count"] / q["review_count"], 4)
-    return 0.0
+    return _question_masteries(db, (question_id,)).get(int(question_id), 0.0)
 
 
 def knowledge_mastery(db: Database, knowledge_id: int) -> float:
     """知识点掌握度：其关联题目掌握度的平均。"""
-    rows = db.query_all(
-        "SELECT question_id FROM question_knowledge WHERE knowledge_id = ?", (knowledge_id,)
-    )
-    if not rows:
-        return 0.0
-    scores = [question_mastery(db, int(r["question_id"])) for r in rows]
-    return round(sum(scores) / len(scores), 4)
+    return _knowledge_masteries(db, (knowledge_id,)).get(int(knowledge_id), 0.0)
 
 
 def _question_rows(db: Database, flt: GraphFilter | None):
     sql = "SELECT * FROM questions"
-    clauses: list[str] = []
-    params: list[object] = []
+    params: tuple = ()
     if flt and flt.category:
-        clauses.append("category = ?")
-        params.append(flt.category)
-    if flt and flt.min_difficulty is not None:
-        clauses.append("difficulty >= ?")
-        params.append(flt.min_difficulty)
-    if flt and flt.max_difficulty is not None:
-        clauses.append("difficulty <= ?")
-        params.append(flt.max_difficulty)
-    if flt and flt.tag_id is not None:
-        clauses.append(
-            "id IN (SELECT question_id FROM question_tags WHERE tag_id = ?)"
-        )
-        params.append(flt.tag_id)
-    if clauses:
-        sql += " WHERE " + " AND ".join(clauses)
-    return db.query_all(sql, tuple(params))
+        sql += " WHERE category = ?"
+        params = (flt.category,)
+    return db.query_all(sql, params)
 
 
 def build_question_graph(db: Database, flt: GraphFilter | None = None) -> GraphData:
@@ -86,11 +115,12 @@ def build_question_graph(db: Database, flt: GraphFilter | None = None) -> GraphD
         :class:`GraphData`。
     """
     rows = _question_rows(db, flt)
+    ids = {int(r["id"]) for r in rows}
+    masteries = _question_masteries(db, ids)
+
     nodes: list[Node] = []
-    ids: set[int] = set()
     for r in rows:
         qid = int(r["id"])
-        ids.add(qid)
         quality = float(r["quality_score"]) or float(r["comprehensiveness"])
         nodes.append(Node(
             id=f"q{qid}",
@@ -98,8 +128,7 @@ def build_question_graph(db: Database, flt: GraphFilter | None = None) -> GraphD
             kind=NodeKind.QUESTION,
             size=10 + quality * 30,
             color=category_color(r["category"]),
-            category=r["category"],
-            mastery=question_mastery(db, qid),
+            mastery=masteries.get(qid, 0.0),
             meta={"difficulty": r["difficulty"], "is_classic": bool(r["is_classic"])},
         ))
 
@@ -131,12 +160,13 @@ def build_knowledge_graph(db: Database, category: str | None = None) -> GraphDat
         params = (category,)
     rows = db.query_all(sql, params)
 
+    ids = {int(r["id"]) for r in rows}
+    masteries = _knowledge_masteries(db, ids)
+
     nodes: list[Node] = []
-    ids: set[int] = set()
     for r in rows:
         kid = int(r["id"])
-        ids.add(kid)
-        m = knowledge_mastery(db, kid)
+        m = masteries.get(kid, 0.0)
         nodes.append(Node(
             id=f"k{kid}",
             label=r["name"],
@@ -155,18 +185,23 @@ def build_knowledge_graph(db: Database, category: str | None = None) -> GraphDat
         if r["parent_id"] and int(r["parent_id"]) in ids:
             edges.append(Edge(f"k{int(r['parent_id'])}", f"k{kid}",
                               weight=1.0, label="包含", edge_type="hierarchy"))
-    # 共现边（同一题出现的知识点相关）。
-    seen_pairs: set[tuple[int, int]] = set()
-    co = db.query_all(
-        "SELECT qk1.knowledge_id AS a, qk2.knowledge_id AS b "
-        "FROM question_knowledge qk1 JOIN question_knowledge qk2 "
-        "ON qk1.question_id = qk2.question_id AND qk1.knowledge_id < qk2.knowledge_id"
-    )
-    for r in co:
-        a, b = int(r["a"]), int(r["b"])
-        if a in ids and b in ids and (a, b) not in seen_pairs:
-            seen_pairs.add((a, b))
-            edges.append(Edge(f"k{a}", f"k{b}", weight=0.5, label="相关", edge_type="related"))
+    # 共现边（同一题出现的知识点相关）。WHERE 限定在当前知识点集合内，
+    # 避免全表自连接放大；被过滤掉的配对本就不会成边，边语义不变。
+    if ids:
+        seen_pairs: set[tuple[int, int]] = set()
+        ph = _placeholders(len(ids))
+        co = db.query_all(
+            "SELECT qk1.knowledge_id AS a, qk2.knowledge_id AS b "
+            "FROM question_knowledge qk1 JOIN question_knowledge qk2 "
+            "ON qk1.question_id = qk2.question_id AND qk1.knowledge_id < qk2.knowledge_id "
+            f"WHERE qk1.knowledge_id IN ({ph}) AND qk2.knowledge_id IN ({ph})",
+            tuple(ids) + tuple(ids),
+        )
+        for r in co:
+            a, b = int(r["a"]), int(r["b"])
+            if (a, b) not in seen_pairs:
+                seen_pairs.add((a, b))
+                edges.append(Edge(f"k{a}", f"k{b}", weight=0.5, label="相关", edge_type="related"))
     return GraphData(nodes, edges)
 
 

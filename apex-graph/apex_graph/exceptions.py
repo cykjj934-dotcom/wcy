@@ -8,16 +8,4 @@ class GraphError(Exception):
 
 
 class EmptyGraphError(GraphError):
-    """图谱为空，无法分析/渲染。"""
-
-
-class NodeNotFoundError(GraphError):
-    """图谱中找不到指定节点。"""
-
-
-class NoPathError(GraphError):
-    """两节点之间不存在路径。"""
-
-
-class RendererNotAvailableError(GraphError):
-    """渲染依赖（如 pyvis）未安装。"""
+    """图谱为空，无法分析。"""

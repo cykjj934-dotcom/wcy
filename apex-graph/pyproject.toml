@@ -1,7 +1,7 @@
 [project]
 name = "apex-graph"
 version = "0.1.0"
-description = "Project Apex 知识图谱可视化：图谱构建、Mermaid/PyVis 渲染、枢纽/孤岛/社区分析、掌握度着色"
+description = "Project Apex 知识图谱构建与分析：图谱批量构建、枢纽/孤立点/社区分析、掌握度着色"
 requires-python = ">=3.12"
 readme = "README.md"
 dependencies = [
@@ -9,9 +9,6 @@ dependencies = [
     "apex-logger",
     "networkx>=3.0",
 ]
-
-[project.optional-dependencies]
-interactive = ["pyvis>=0.3"]
 
 [build-system]
 requires = ["hatchling"]

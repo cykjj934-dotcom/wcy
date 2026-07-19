@@ -248,8 +248,11 @@ function renderRelationTab() {
         <div id="kg-stats" style="padding:.5rem 1.1rem;border-top:1px solid var(--border);font-size:.68rem;color:var(--text-muted);background:var(--surface-raised)"></div>
       </div>
       <div class="card page-enter" style="overflow-y:auto;padding:1.1rem;background:var(--surface-raised)" id="kg-insights">
-        <div style="font-size:.88rem;font-weight:600;margin-bottom:.75rem">图谱洞察</div>
-        <div class="skeleton skeleton-text"></div><div class="skeleton skeleton-text short" style="margin-top:.5rem"></div>
+        <div id="kg-node-detail"></div>
+        <div id="kg-insights-body">
+          <div style="font-size:.88rem;font-weight:600;margin-bottom:.75rem">图谱洞察</div>
+          <div class="skeleton skeleton-text"></div><div class="skeleton skeleton-text short" style="margin-top:.5rem"></div>
+        </div>
       </div>
     </div>`;
   _loadRelationGraph();
@@ -267,14 +270,16 @@ function toggleQuestionNodes() {
 }
 
 function resetGraphZoom() {
-  if (typeof d3 === 'undefined') return;
+  // 复用 drawGraph 保存的 zoom 实例；新建实例会丢失 scaleExtent 配置且触发不必要的事件绑定
+  if (typeof d3 === 'undefined' || !window._kgZoom) return;
   const svg = d3.select('#kg-container svg');
   if (!svg.empty()) {
-    svg.transition().duration(500).call(d3.zoom().transform, d3.zoomIdentity);
+    svg.transition().duration(500).call(window._kgZoom.transform, d3.zoomIdentity);
   }
 }
 
 async function _loadRelationGraph() {
+  window._kgGraphReady = false;
   await new Promise((resolve, reject) => {
     _loadD3(err => err ? reject(err) : resolve());
   });
@@ -290,6 +295,7 @@ async function _loadRelationGraph() {
     if (!data.nodes || data.nodes.length === 0) {
       const c = $('kg-container');
       if (c) c.innerHTML = '<div class="text-dim text-center" style="padding:3rem;color:rgba(255,255,255,.5)">暂无数据，请先做几道题</div>';
+      window._kgGraphReady = true;
       return;
     }
     drawGraph(data);
@@ -301,7 +307,7 @@ async function _loadRelationGraph() {
 }
 
 function renderKgInsights(insights) {
-  const el = $('kg-insights');
+  const el = $('kg-insights-body') || $('kg-insights');
   if (!el) return;
   const blocks = [];
 
@@ -309,9 +315,10 @@ function renderKgInsights(insights) {
     blocks.push(`<div style="margin-bottom:1.25rem">
       <div style="font-size:.72rem;font-weight:600;color:var(--text-dim);margin-bottom:.6rem;text-transform:uppercase;letter-spacing:.05em">枢纽节点</div>
       <div class="space-y-1">
-        ${insights.hubs.map((h, i) => `<div style="display:flex;align-items:center;gap:.5rem;padding:.45rem .6rem;background:var(--surface-rise);border-radius:6px;cursor:pointer" onclick="showToast('${esc(h.label).replace(/'/g,"\\'")}', 'info')">
+        ${insights.hubs.map((h, i) => `<div style="display:flex;align-items:center;gap:.5rem;padding:.45rem .6rem;background:var(--surface-rise);border-radius:6px;cursor:pointer;transition:background .15s" title="点击在关系图中定位" onclick="focusKgNode(${esc(JSON.stringify(h.id))})" onmouseover="this.style.background='rgba(91,141,239,.12)'" onmouseout="this.style.background='var(--surface-rise)'">
           <span style="width:18px;height:18px;border-radius:50%;background:var(--blue);color:#fff;display:flex;align-items:center;justify-content:center;font-size:.6rem;font-weight:700;flex-shrink:0">${i+1}</span>
           <span style="font-size:.75rem;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(h.label)}</span>
+          <span style="font-size:.6rem;color:var(--text-muted);flex-shrink:0">定位 →</span>
         </div>`).join('')}
       </div>
     </div>`);
@@ -340,15 +347,28 @@ function renderKgInsights(insights) {
     blocks.push(`<div style="margin-bottom:1.25rem">
       <div style="font-size:.72rem;font-weight:600;color:var(--text-dim);margin-bottom:.6rem;text-transform:uppercase;letter-spacing:.05em">知识聚类</div>
       <div class="flex gap-1.5 flex-wrap">
-        ${insights.communities.map((c, i) => `<span style="font-size:.68rem;padding:.2rem .55rem;border-radius:12px;background:hsl(${i*47%360},60%,90%);color:hsl(${i*47%360},60%,30%);font-weight:500">${esc(c.label || '聚类'+c.id)} · ${c.size}</span>`).join('')}
+        ${insights.communities.map((c, i) => `<span style="font-size:.68rem;padding:.2rem .55rem;border-radius:12px;background:hsl(${i*47%360},60%,90%);color:hsl(${i*47%360},60%,30%);font-weight:500;cursor:pointer" title="点击在关系图中高亮该聚类" onclick="highlightKgCommunity(${esc(JSON.stringify(c.label || '聚类'+c.id))})">${esc(c.label || '聚类'+c.id)} · ${c.size}</span>`).join('')}
       </div>
     </div>`);
   }
 
   if (insights.isolated_count) {
+    const isoList = (insights.isolated || []).slice(0, 5);
+    const isoRows = isoList.map(n => {
+      const isKnow = n.kind === 'knowledge';
+      const go = esc(`goPracticeSub(${JSON.stringify(n.category || '')}, ${JSON.stringify(n.label)})`);
+      return `<div style="display:flex;align-items:center;gap:.4rem;padding:.28rem 0;border-top:1px dashed rgba(245,158,11,.12)">
+        <span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:.68rem;color:var(--text)">${esc(n.label)}</span>
+        ${isKnow
+          ? `<a href="javascript:void(0)" style="color:var(--blue);font-size:.62rem;flex-shrink:0;text-decoration:none" onclick="${go}">去练习 →</a>`
+          : `<span style="font-size:.6rem;color:var(--text-muted);flex-shrink:0">题目</span>`}
+      </div>`;
+    }).join('');
     blocks.push(`<div style="margin-bottom:1rem;padding:.65rem .75rem;background:rgba(245,158,11,.06);border:1px solid rgba(245,158,11,.15);border-radius:6px">
       <div style="font-size:.72rem;font-weight:600;color:var(--amber);margin-bottom:.2rem">孤立节点 ${insights.isolated_count} 个</div>
-      <div style="font-size:.65rem;color:var(--text-muted);line-height:1.5">多为待巩固的独立知识点/题目</div>
+      <div style="font-size:.65rem;color:var(--text-muted);line-height:1.5;margin-bottom:.3rem">多为待巩固的独立知识点/题目</div>
+      ${isoRows}
+      ${insights.isolated_count > 5 ? `<div style="font-size:.6rem;color:var(--text-muted);margin-top:.3rem">…还有 ${insights.isolated_count - 5} 个</div>` : ''}
     </div>`);
   }
 
@@ -364,11 +384,14 @@ function renderKgInsights(insights) {
  *  - 拖拽 / 滚轮缩放 / 点击查看详情
  */
 function drawGraph(data) {
+  window._kgGraphReady = false;
+  window._kgNodeGroup = null;
   const container = document.getElementById('kg-container');
   if (!container) return;
   let W = container.clientWidth, H = container.clientHeight;
   if (W < 100) W = 800;
   if (H < 100) H = 500;
+  window._kgSize = { W, H };
   container.innerHTML = '';
 
   const svg = d3.select('#kg-container').append('svg')
@@ -410,6 +433,7 @@ function drawGraph(data) {
 
   if (filteredNodes.length === 0) {
     container.innerHTML = '<div class="text-dim text-center" style="padding:3rem;color:rgba(255,255,255,.5)">暂无数据</div>';
+    window._kgGraphReady = true;
     return;
   }
 
@@ -465,6 +489,7 @@ function drawGraph(data) {
 
   // 节点组
   const nodeGroup = g.append('g').selectAll('g').data(filteredNodes).join('g').style('cursor', 'pointer');
+  window._kgNodeGroup = nodeGroup;  // 供 focusKgNode / highlightKgCommunity 复用
 
   // 知识点节点：光晕 + 渐变填充
   nodeGroup.filter(d => d.kind === 'knowledge').append('circle')
@@ -529,7 +554,7 @@ function drawGraph(data) {
   }).on('mouseout', function(event, d) {
     d3.select(this).selectAll('circle')
       .transition().duration(150)
-      .attr('stroke', d.kind === 'knowledge' ? '#fff' : '#fff')
+      .attr('stroke', '#fff')
       .attr('stroke-width', d.kind === 'knowledge' ? 2 : 1)
       .attr('opacity', d.kind === 'question' ? (_showQuestions ? 0.8 : 0) : null);
     link.transition().duration(150)
@@ -545,6 +570,7 @@ function drawGraph(data) {
   // 缩放
   const zoom = d3.zoom().scaleExtent([0.2, 5]).on('zoom', (event) => { g.attr('transform', event.transform); });
   svg.call(zoom);
+  window._kgZoom = zoom;  // 全局复用：resetGraphZoom / focusKgNode 不再新建实例
 
   // 动画循环
   simulation.on('tick', () => {
@@ -568,10 +594,137 @@ function drawGraph(data) {
       </span>`;
     }).join('');
   }
+  window._kgGraphReady = true;
 }
 
+// ── 节点详情面板（洞察栏顶部）──────────────────────────────
 function showKgNodeDetail(d) {
-  const kindLabel = d.kind === 'knowledge' ? '知识点' : '题目';
-  const masteryTxt = d.mastery != null ? ` · 掌握度 ${Math.round(d.mastery * 100)}%` : '';
-  showToast(`${kindLabel}：${d.label}${masteryTxt}`, 'info');
+  const panel = $('kg-node-detail');
+  if (!panel) {
+    // 不在关系图 Tab（理论上点击只会发生在关系图里），兜底用 toast
+    const kindLabel = d.kind === 'knowledge' ? '知识点' : '题目';
+    const masteryTxt = d.mastery != null ? ` · 掌握度 ${Math.round(d.mastery * 100)}%` : '';
+    showToast(`${kindLabel}：${d.label}${masteryTxt}`, 'info');
+    return;
+  }
+  const isKnow = d.kind === 'knowledge';
+  const meta = d.meta || {};
+  const pct = d.mastery != null ? Math.round(d.mastery * 100) : null;
+  const barColor = pct != null ? _kgMasteryColor(pct) : 'var(--text-muted)';
+  const barHtml = pct != null
+    ? `<div style="display:flex;align-items:center;gap:.5rem;margin:.5rem 0">
+        <div style="flex:1;height:5px;background:var(--surface-rise);border-radius:3px;overflow:hidden">
+          <div style="height:100%;width:${pct}%;background:${barColor};border-radius:3px"></div>
+        </div>
+        <span style="font-size:.68rem;font-weight:600;color:${barColor}">${pct}% · ${_kgMasteryLabel(pct)}</span>
+      </div>`
+    : `<div style="font-size:.65rem;color:var(--text-muted);margin:.45rem 0">暂无掌握度数据（还没做过相关题）</div>`;
+
+  let bodyHtml;
+  if (isKnow) {
+    const go = esc(`goPracticeSub(${JSON.stringify(d.category || '')}, ${JSON.stringify(d.label)})`);
+    bodyHtml = `
+      <div style="font-size:.62rem;color:var(--text-muted)">${esc(d.category || '未分类')} · 知识点</div>
+      <div style="font-size:.9rem;font-weight:600;margin:.2rem 0;line-height:1.4;color:var(--text)">${esc(d.label)}</div>
+      ${barHtml}
+      <div style="font-size:.65rem;color:var(--text-muted)">关联题目 ${meta.question_count || 0} 道</div>
+      <button class="btn btn-primary btn-sm" style="margin-top:.65rem;font-size:.68rem;width:100%" onclick="${go}">去练习 →</button>`;
+  } else {
+    const stars = '★'.repeat(Math.max(1, Math.min(5, Math.round((meta.difficulty || 0.5) * 5))));
+    bodyHtml = `
+      <div style="font-size:.62rem;color:var(--text-muted)">${esc(d.category || '未分类')} · 题目</div>
+      <div style="font-size:.78rem;margin:.25rem 0;line-height:1.55;color:var(--text)">${esc(d.label)}</div>
+      ${barHtml}
+      <div style="font-size:.65rem;color:var(--text-muted);display:flex;align-items:center;gap:.6rem;flex-wrap:wrap">
+        <span style="color:var(--amber);letter-spacing:.05em" title="难度">${stars}</span>
+        ${meta.is_classic ? '<span style="padding:.08rem .45rem;border-radius:4px;background:rgba(91,141,239,.12);color:var(--blue);font-weight:600">经典题</span>' : ''}
+      </div>`;
+  }
+
+  panel.innerHTML = `
+    <div class="card" style="padding:.85rem 1rem;margin-bottom:1rem;border-left:3px solid ${isKnow ? 'var(--blue)' : 'var(--amber)'};background:var(--surface-rise)">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:.5rem">
+        <div style="flex:1;min-width:0">${bodyHtml}</div>
+        <button class="btn btn-ghost btn-sm" style="padding:.05rem .45rem;font-size:.8rem;line-height:1.4;flex-shrink:0" onclick="closeKgNodeDetail()" title="关闭详情">×</button>
+      </div>
+    </div>`;
+  panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+
+function closeKgNodeDetail() {
+  const panel = $('kg-node-detail');
+  if (panel) panel.innerHTML = '';
+}
+
+// ── 枢纽/聚类联动定位 ─────────────────────────────────────
+// 在关系图中定位某个节点：平滑缩放居中 + 琥珀色脉冲圈 + 右侧详情。
+// 不在关系图 Tab 或图未加载完时自动切换/等待（每 250ms 重试，最多 ~6 秒）。
+function focusKgNode(nodeId, attempt = 0) {
+  if (attempt > 24) { showToast('图谱加载超时，请打开关系图后重试', 'warning'); return; }
+  if (window._kgTabCurrent !== 'relation') {
+    switchKgTab('relation');
+    setTimeout(() => focusKgNode(nodeId, attempt + 1), 250);
+    return;
+  }
+  if (!window._kgGraphReady || !window._kgZoom || typeof d3 === 'undefined') {
+    setTimeout(() => focusKgNode(nodeId, attempt + 1), 250);
+    return;
+  }
+  const node = (S._kgData?.nodes || []).find(n => n.id === nodeId);
+  if (!node) { showToast('未找到该节点（图谱可能已更新）', 'warning'); return; }
+  if (node.kind === 'question' && !_showQuestions) {
+    toggleQuestionNodes();  // 题目节点默认隐藏：先展开再重试定位
+    setTimeout(() => focusKgNode(nodeId, attempt + 1), 300);
+    return;
+  }
+  if (node.x == null || node.y == null) {
+    setTimeout(() => focusKgNode(nodeId, attempt + 1), 250);
+    return;
+  }
+  const { W, H } = window._kgSize || { W: 800, H: 500 };
+  const t = d3.zoomIdentity.translate(W / 2, H / 2).scale(1.35).translate(-node.x, -node.y);
+  const svg = d3.select('#kg-container svg');
+  if (!svg.empty()) svg.transition().duration(750).call(window._kgZoom.transform, t);
+
+  // 琥珀色脉冲圈：3 次扩散渐隐
+  const target = (window._kgNodeGroup || d3.selectAll(null)).filter(n => n.id === nodeId);
+  if (!target.empty()) {
+    const baseR = node.kind === 'knowledge' ? (node.size || 10) : 4;
+    for (let i = 0; i < 3; i++) {
+      target.append('circle')
+        .attr('r', baseR + 3)
+        .attr('fill', 'none')
+        .attr('stroke', '#fbbf24')
+        .attr('stroke-width', 2.5)
+        .attr('opacity', 0.9)
+        .style('pointer-events', 'none')
+        .transition().delay(i * 350).duration(700)
+        .attr('r', baseR * 2.6 + 10)
+        .attr('opacity', 0)
+        .remove();
+    }
+  }
+  showKgNodeDetail(node);
+}
+
+// 高亮某个聚类（按分类标签匹配）：其余节点临时降透明度，1.8 秒后恢复。
+// 注：insights 接口的聚类只有 label/size（label 取社区内最常见分类），
+// 不改后端的前提下用"分类名 = 聚类标签"匹配成员，简单可靠。
+function highlightKgCommunity(label, attempt = 0) {
+  if (window._kgTabCurrent !== 'relation' || !window._kgNodeGroup || !window._kgGraphReady) {
+    if (attempt === 0 && window._kgTabCurrent !== 'relation') switchKgTab('relation');
+    if (attempt > 24) { showToast('图谱加载超时，请打开关系图后重试', 'warning'); return; }
+    setTimeout(() => highlightKgCommunity(label, attempt + 1), 250);
+    return;
+  }
+  const ng = window._kgNodeGroup;
+  const inCluster = n => n.kind === 'knowledge' && n.category === label;
+  if (ng.filter(inCluster).empty()) {
+    showToast(`「${label}」聚类的节点暂不在当前视图中`, 'info');
+    return;
+  }
+  ng.transition().duration(250).style('opacity', n => inCluster(n) ? 1 : 0.12);
+  setTimeout(() => {
+    if (window._kgNodeGroup) window._kgNodeGroup.transition().duration(500).style('opacity', 1);
+  }, 1800);
 }

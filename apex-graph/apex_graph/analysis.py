@@ -1,10 +1,10 @@
-"""图谱分析：枢纽、孤岛、最短路径、中心性、社区检测（基于 networkx）。"""
+"""图谱分析：枢纽、孤立节点、社区检测、整体统计（基于 networkx）。"""
 
 from __future__ import annotations
 
 import networkx as nx
 
-from .exceptions import EmptyGraphError, NoPathError, NodeNotFoundError
+from .exceptions import EmptyGraphError
 from .models import Community, GraphData, Node
 
 
@@ -30,77 +30,11 @@ def find_hubs(data: GraphData, *, top: int = 5) -> list[Node]:
     return [id_to_node[nid] for nid, deg in degrees[:top] if deg > 0 and nid in id_to_node]
 
 
-def find_islands(data: GraphData) -> list[list[Node]]:
-    """找出孤立的知识岛：每个连通分量作为一个岛，孤立点也算独立岛。
-
-    Returns:
-        岛列表，每个岛是一组节点（按岛大小升序，孤立点在前）。
-    """
-    g = _graph_of(data)
-    id_to_node = {n.id: n for n in data.nodes}
-    components = list(nx.connected_components(g))
-    islands = [
-        [id_to_node[nid] for nid in comp if nid in id_to_node]
-        for comp in components
-    ]
-    islands.sort(key=len)
-    return islands
-
-
 def isolated_nodes(data: GraphData) -> list[Node]:
     """返回完全没有连接的孤立节点。"""
     g = _graph_of(data)
     id_to_node = {n.id: n for n in data.nodes}
     return [id_to_node[nid] for nid in nx.isolates(g) if nid in id_to_node]
-
-
-def find_shortest_path(data: GraphData, from_id: str, to_id: str) -> list[Node]:
-    """两节点之间的最短路径。
-
-    Args:
-        data: 图谱数据。
-        from_id, to_id: 起止节点 id。
-
-    Returns:
-        路径上的节点列表（含起止）。
-
-    Raises:
-        NodeNotFoundError: 节点不存在。
-        NoPathError: 不连通。
-    """
-    g = _graph_of(data)
-    if from_id not in g:
-        raise NodeNotFoundError(f"节点不存在：{from_id}")
-    if to_id not in g:
-        raise NodeNotFoundError(f"节点不存在：{to_id}")
-    try:
-        path_ids = nx.shortest_path(g, from_id, to_id)
-    except nx.NetworkXNoPath as exc:
-        raise NoPathError(f"{from_id} 与 {to_id} 之间没有路径。") from exc
-    id_to_node = {n.id: n for n in data.nodes}
-    return [id_to_node[nid] for nid in path_ids if nid in id_to_node]
-
-
-def calculate_centrality(data: GraphData, node_id: str) -> float:
-    """计算节点的（度）中心性 0-1。
-
-    Raises:
-        NodeNotFoundError: 节点不存在。
-    """
-    g = _graph_of(data)
-    if node_id not in g:
-        raise NodeNotFoundError(f"节点不存在：{node_id}")
-    if g.number_of_nodes() <= 1:
-        return 0.0
-    return round(nx.degree_centrality(g)[node_id], 4)
-
-
-def betweenness(data: GraphData) -> dict[str, float]:
-    """返回所有节点的介数中心性（衡量桥梁作用）。"""
-    g = _graph_of(data)
-    if g.number_of_nodes() == 0:
-        return {}
-    return {k: round(v, 4) for k, v in nx.betweenness_centrality(g).items()}
 
 
 def detect_communities(data: GraphData) -> list[Community]:
