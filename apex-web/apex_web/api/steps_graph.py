@@ -15,7 +15,7 @@ router = APIRouter(tags=["steps"])
 
 
 @router.get("/step-by-step/{qid}")
-async def get_step_by_step(qid: int, force: bool = False) -> dict[str, Any]:
+def get_step_by_step(qid: int, force: bool = False) -> dict[str, Any]:
     """获取分步解析（标注每一步定理/公理依据）。"""
     from apex_web.core.step_by_step import generate_step_by_step
     steps = generate_step_by_step(get_db(), qid, force_regenerate=force)

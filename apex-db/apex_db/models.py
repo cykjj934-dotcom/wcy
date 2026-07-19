@@ -7,11 +7,44 @@ dataclass 仅作为类型化的数据载体；持久化由 ``crud`` 子包负责
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, fields
 from types import UnionType
 from typing import Any, Mapping, TypeVar, get_args, get_origin
 
 T = TypeVar("T")
+
+# 解答大题信号词：出现即判为 solution（需分步/证明，不能按填空精确匹配判分）。
+_SOLUTION_KEYWORDS = ("求证", "证明", "试证", "试讨论", "归纳法")
+_PART_1_RE = re.compile(r"[(（]\s*1\s*[)）]")
+_PART_2_RE = re.compile(r"[(（]\s*2\s*[)）]")
+
+
+def infer_question_type(
+    content: str, answer: str = "", options: str | list | None = None
+) -> str:
+    """从题干/答案/选项启发式推断题型，供 seed / 导入 / AI 出题在未显式给定时兜底。
+
+    历史 seed 与规则导入不设题型，证明/多问大题一律默认 fill，判题按填空精确匹配
+    几乎恒判错——这里统一口径。判定顺序：
+
+      1. 有选项 → 选择题（答案含 2+ 个不同字母，或题干标"多选/不定项" → multi_choice，
+         否则 single_choice）；
+      2. 含"求证/证明/试证/归纳法/试讨论"，或明显多问（同时出现 (1) 与 (2)）→ solution；
+      3. 其余 → fill。
+    """
+    c = content or ""
+    has_opts = options.strip() not in ("", "[]") if isinstance(options, str) else bool(options)
+    if has_opts:
+        letters = {ch for ch in (answer or "").upper() if "A" <= ch <= "G"}
+        if len(letters) >= 2 or "多选" in c or "不定项" in c:
+            return "multi_choice"
+        return "single_choice"
+    if any(k in c for k in _SOLUTION_KEYWORDS):
+        return "solution"
+    if _PART_1_RE.search(c) and _PART_2_RE.search(c):
+        return "solution"
+    return "fill"
 
 
 @dataclass(slots=True)

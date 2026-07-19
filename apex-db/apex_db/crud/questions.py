@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import logging
+
 from ..database import Database
 from ..models import Question, from_row
 from . import _engine as E
+
+logger = logging.getLogger("apex.db.questions")
 
 _TABLE = "questions"
 
@@ -77,6 +81,7 @@ def search(db: Database, keyword: str, *, limit: int = 50) -> list[Question]:
         return [from_row(Question, r) for r in rows if r]
     except Exception:
         # FTS5 不可用时回退到 LIKE
+        logger.warning("FTS5 全文检索不可用，回退 LIKE 模糊匹配：%r", keyword)
         return E.list_rows(
             db, _TABLE, Question, where="content LIKE ?", params=(f"%{keyword}%",),
             limit=limit,

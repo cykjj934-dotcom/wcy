@@ -6,7 +6,7 @@ requires-python = ">=3.12"
 readme = "README.md"
 dependencies = [
     "apex-db",
-    "apex-crypto",
+    "cryptography>=42",  # resource_pack 的 Ed25519 签名校验（原经 apex-crypto 间接引入）
 ]
 
 [build-system]

@@ -82,10 +82,48 @@ def _v3_question_types(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE questions ADD COLUMN options TEXT NOT NULL DEFAULT '[]'")
 
 
+def _v4_reclassify_question_types(conn: sqlite3.Connection) -> None:
+    """把误标为 fill 的解答大题重标为 solution。
+
+    历史 seed / 规则导入不推断题型，含"求证/证明/归纳法/多问 (1)(2)"的大题一律
+    默认 fill，判题按填空精确匹配几乎恒判错（学生答什么都判错）。按启发式一次性纠正：
+    只动仍为 fill 且无选项、且命中解答题信号的行；选择题、已是 solution 的不动。
+    口径与 apex_db.models.infer_question_type 保持一致。幂等（重跑不再有匹配行）。
+    """
+    cols = {row["name"] for row in conn.execute("PRAGMA table_info(questions)").fetchall()}
+    if "question_type" not in cols:
+        return  # 表或列不存在（新库由规范 DDL 建出后无需重标）
+    conn.execute(
+        "UPDATE questions SET question_type = 'solution' "
+        "WHERE question_type = 'fill' "
+        "  AND (options IS NULL OR options = '' OR options = '[]') "
+        "  AND ("
+        "    content LIKE '%求证%' OR content LIKE '%证明%' OR content LIKE '%试证%' "
+        "    OR content LIKE '%归纳法%' OR content LIKE '%试讨论%' "
+        "    OR ((content LIKE '%(1)%' OR content LIKE '%（1）%') "
+        "        AND (content LIKE '%(2)%' OR content LIKE '%（2）%'))"
+        "  )"
+    )
+
+
+def _v5_ability_information(conn: sqlite3.Connection) -> None:
+    """v4 → v5：user_ability 补 information 列（累积 Fisher 信息）。
+
+    HO-DINA/IRT 的在线牛顿步与置信度（SE=1/√I）都依赖累积信息，但旧表
+    没有该列、引擎从不回写——θ 步长与置信度一直用 0.18×答题数估算。
+    存量行按同一口径回填初值，之后由引擎真实累积。"""
+    cols = {r["name"] for r in conn.execute("PRAGMA table_info(user_ability)")}
+    if "information" not in cols and cols:
+        conn.execute("ALTER TABLE user_ability ADD COLUMN information REAL NOT NULL DEFAULT 1.0")
+        conn.execute("UPDATE user_ability SET information = 1.0 + 0.18 * COALESCE(total_questions, 0)")
+
+
 # 迁移注册表：从 v1 起若需升级，在此追加 (目标版本, 迁移函数)。
 MIGRATIONS: list[tuple[int, MigrationFn]] = [
     (2, _v2_fix_memory_states),
     (3, _v3_question_types),
+    (4, _v4_reclassify_question_types),
+    (5, _v5_ability_information),
 ]
 
 

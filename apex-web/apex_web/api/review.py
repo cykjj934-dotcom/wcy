@@ -35,6 +35,7 @@ def list_due(
             "repetitions": 0,
             "last_review_days_ago": None,
             "overdue_days": None,
+            "_parent": getattr(q, "parent_id", None),
         }
         # 间隔透明化：告诉学生这道题为什么今天出现（上次复习时间 / 已复习次数 / 逾期天数）
         try:
@@ -54,6 +55,10 @@ def list_due(
         except Exception:  # noqa: BLE001
             pass
         out.append(item)
+    from apex_web.core.practice import attach_figure_fields
+    attach_figure_fields(db, out, parent_key="_parent")
+    for it in out:
+        it.pop("_parent", None)
     return out
 
 

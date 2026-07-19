@@ -2,7 +2,7 @@ function render_family_tree() {
   $('content').innerHTML = html`
 <div style="max-width:900px;margin:0 auto">
   <div class="card card-enter" style="padding:1rem;margin-bottom:1rem;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:.5rem">
-    <div class="section-title" style="margin:0">🌳 母题 / 子题系统</div>
+    <div class="section-title" style="margin:0">母题 / 子题系统</div>
     <div style="font-size:.72rem;color:var(--text-muted)">母题 = 原始命题，子题 = 由母题派生的变式</div>
   </div>
   <div id="family-loading" class="card" style="padding:1.5rem;text-align:center"><div class="spinner" style="margin:0 auto"></div><div style="margin-top:.5rem;font-size:.78rem;color:var(--text-muted)">加载中…</div></div>
@@ -17,12 +17,13 @@ async function loadFamilyTree() {
     const list = await api('/questions/family-tree');
     $('family-loading').classList.add('hidden');
     const el = $('family-list'); el.classList.remove('hidden');
-    if (!list.length) { el.innerHTML = '<div class="empty-state"><div class="empty-icon">🌳</div><div class="empty-text">暂无母题，在练习页面做题后系统会自动归类</div></div>'; return; }
+    if (!list.length) { el.innerHTML = '<div class="empty-state"><div class="empty-text">暂无母题，在练习页面做题后系统会自动归类</div></div>'; return; }
     el.innerHTML = list.map(p => `
 <div class="card card-enter" style="margin-bottom:.75rem;padding:1rem">
   <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:.5rem;margin-bottom:.5rem">
     <div style="flex:1">
       <div class="flex gap-2 mb-1"><span class="tag" style="background:rgba(99,102,241,.1);color:#818cf8">${esc(p.category)}</span><span style="font-size:.68rem;color:var(--warning)">${'★'.repeat(p.difficulty||3)}</span></div>
+      ${figureBlock(p, { thumb: true })}
       <div style="font-size:.85rem;line-height:1.6" id="fam-p-${p.id}">${esc(p.content)}${p.content.length>=100?'…':''}</div>
     </div>
   </div>
@@ -35,12 +36,12 @@ async function loadFamilyTree() {
   } catch(e) {
     $('family-loading').classList.add('hidden');
     $('family-list').classList.remove('hidden');
-    $('family-list').innerHTML = `<div class="empty-state"><div class="empty-icon">⚠️</div><div class="empty-text">加载失败: ${esc(e.message)}</div></div>`;
+    $('family-list').innerHTML = `<div class="empty-state"><div class="empty-text">加载失败: ${esc(e.message)}</div></div>`;
   }
 }
 
 // ═══════════════════════════════════════════════════════════════
-// 📺 我的课程：自建视频课 + 课后练习
+// 我的课程：自建视频课 + 课后练习
 // ═══════════════════════════════════════════════════════════════
 
 // multipart 上传（fetch 拿不到上传进度，用 XHR；带 CSRF 头）

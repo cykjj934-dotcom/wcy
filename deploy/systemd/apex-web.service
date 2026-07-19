@@ -1,0 +1,22 @@
+[Unit]
+Description=Project Apex Web (单进程 FastAPI，纯云端 LLM API)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=apex
+Group=apex
+WorkingDirectory=/opt/apex
+# 用 uv 同步出的 venv 直接跑；也可改为 uv run python -m apex_web
+ExecStart=/opt/apex/.venv/bin/python -m apex_web
+Environment=APEX_WEB_HOST=0.0.0.0
+Environment=APEX_WEB_PORT=7860
+Environment=APEX_DATA_DIR=/opt/apex/data
+Restart=on-failure
+RestartSec=3
+# 无本地模型：内存 1–2GB 足够，CPU 即可
+MemoryMax=2G
+
+[Install]
+WantedBy=multi-user.target

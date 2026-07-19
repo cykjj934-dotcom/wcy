@@ -1,7 +1,7 @@
 """渲染引擎：把 Figure 导出为 PNG/SVG 字节或保存到文件。
 
 特性：
-- 高质量 PNG（150 DPI 起，抗锯齿）
+- 高质量 PNG（200 DPI 起，抗锯齿）
 - SVG 矢量输出
 - 自动 tight layout
 - 支持透明/不透明背景
@@ -18,6 +18,12 @@ from .exceptions import RenderError, UnsupportedFormatError
 from .models import OutputFormat, PlotResult
 
 
+def _software_tag() -> str:
+    """元数据软件标识（跟随包版本，不再硬编码产品名+版本号）。"""
+    from . import __version__
+    return f"Apex Graphics Engine {__version__}"
+
+
 def _figure_of(target: PlotResult | object) -> object:
     return target.figure if isinstance(target, PlotResult) else target
 
@@ -25,7 +31,7 @@ def _figure_of(target: PlotResult | object) -> object:
 def to_png(
     target: PlotResult | object,
     *,
-    dpi: int = 150,
+    dpi: int = 200,
     transparent: bool = False,
     width: int | None = None,
     height: int | None = None,
@@ -34,7 +40,7 @@ def to_png(
 
     Args:
         target: :class:`PlotResult` 或 matplotlib Figure。
-        dpi: 分辨率（默认 150，min 100）。
+        dpi: 分辨率（默认 200，min 150）。
         transparent: 透明背景（默认使用主题背景色）。
         width: 输出宽度（像素），None 则按 Figure 尺寸。
         height: 输出高度（像素），None 则按 Figure 尺寸。
@@ -43,7 +49,7 @@ def to_png(
         PNG 二进制数据。
     """
     fig = _figure_of(target)
-    dpi = max(100, dpi)
+    dpi = max(150, dpi)
 
     if width and height:
         fig_width = width / dpi
@@ -56,7 +62,7 @@ def to_png(
         "dpi": dpi,
         "bbox_inches": "tight",
         "pad_inches": 0.1,
-        "metadata": {"Software": "Project Apex v5 Graphics Engine"},
+        "metadata": {"Software": _software_tag()},
     }
     if transparent:
         save_kwargs["transparent"] = True
@@ -89,7 +95,7 @@ def to_svg(
         "format": "svg",
         "bbox_inches": "tight",
         "pad_inches": 0.1,
-        "metadata": {"Creator": "Project Apex v5 Graphics Engine"},
+        "metadata": {"Creator": _software_tag()},
     }
     if transparent:
         save_kwargs["transparent"] = True
@@ -107,7 +113,7 @@ def save(
     path: Path | str,
     *,
     fmt: OutputFormat | str | None = None,
-    dpi: int = 150,
+    dpi: int = 200,
     transparent: bool = False,
 ) -> Path:
     """把图形保存到文件。

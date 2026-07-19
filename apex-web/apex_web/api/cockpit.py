@@ -1,29 +1,41 @@
 """Cockpit API：AI 训练舱。
 
-路由由 core.cockpit.AIRouter 负责：
-  * 出题 / 判题 / 对话 → 本地 Ollama 主力模型（qwen3:30b-a3b，可配置）
-  * 主力不可用 → deepseek-r1:14b → gemma 逐级降级
+路由由 core.cockpit.AIRouter 负责（v7.0 纯云端瀑布链）：
+  * 出题 / 判题 / 对话 → 云端 API（GLM 免费主力 → DeepSeek → Gemini 逐档降级）
   * 数学最终答案 → SymPy 精确裁决
-  * 全不可用 → 明确提示，不崩、不空白
+  * 全不可用 → AIUpstreamError 学生可读文案，不崩、不 500
+
+并发模型：阻塞端点用普通 def（FastAPI 自动调度进线程池），避免同步
+httpx/SQLite 冻结事件循环；SSE 端点保持 async + run_in_executor。
 """
 
 from __future__ import annotations
 
 import asyncio
 import json as _json
-import re
 from typing import Any, AsyncIterator
 
 from fastapi import APIRouter
 from fastapi.responses import StreamingResponse
 
-from ..core.cockpit import _extract_json, get_airouter
-from .models import ChatMessage, CockpitRequest, CockpitResponse
+from ..core.cockpit import get_airouter
+from .models import CockpitRequest, CockpitResponse
 
 router = APIRouter(prefix="/cockpit", tags=["cockpit"])
 
-# ── Think 标签正则（与 core.cockpit 保持一致）───────────────────────
-_THINK_RE = re.compile(r"<think>(.*?)</think>", re.DOTALL)
+# ── 引导模式 system prompt 追加指令 ────────────────────────────────
+GUIDED_SUFFIX = (
+    "\n\n【引导模式已开启】你是一位苏格拉底式数学导师。规则：\n"
+    "1. 不直接给出答案，通过提问引导学生自己发现解题路径\n"
+    "2. 每次只问一个小问题，等待学生回答\n"
+    "3. 提示阶梯：学生第一次卡住 → 给方向性提示（该看哪个条件）；"
+    "第二次卡住 → 给方法提示（用什么定理/变形）；仍然卡住 → 给出关键一步，"
+    "但把收尾留给学生\n"
+    "4. 学生若明确说「直接告诉我答案」，先给一条最小提示并确认一次；"
+    "学生再次坚持才给完整解答，并附一道同型小题让学生自己做\n"
+    "5. 用平实的语气肯定学生推理中正确的部分，指出偏差时对事不对人\n"
+    "6. 当学生得出正确答案时，请学生用一句话总结方法要点"
+)
 
 
 def _get_router():
@@ -32,12 +44,16 @@ def _get_router():
 
 
 @router.post("/")
-async def cockpit(req: CockpitRequest) -> CockpitResponse:
-    """AI 训练舱主入口。
+def cockpit(req: CockpitRequest) -> CockpitResponse:
+    """AI 训练舱主入口（阻塞端点 → 普通 def 进线程池）。
 
     - message 为空 → 出题
     - message 非空 + 历史里有题 → 判题
     - message 非空 + 无题 → 自由问答
+
+    异常契约：核心层全部失败抛 AIUpstreamError（RuntimeError 子类），此处
+    统一转为学生可读提示。此前 429/401 等 HTTPStatusError 裸穿到中间件，
+    学生看到的是 500"服务器内部错误"。
     """
     router_inst = _get_router()
 
@@ -79,8 +95,10 @@ async def cockpit(req: CockpitRequest) -> CockpitResponse:
                 error_type=result.get("error_type"),
                 finished=bool(result.get("finished")),
                 model_source=model_info,
+                degraded=bool(decision and decision.degraded),
             )
-        result = router_inst.free_chat(req.difficulty, req.message)
+        result = router_inst.free_chat(req.difficulty, req.message,
+                                        system=(router_inst.CHAT_SYSTEM + GUIDED_SUFFIX if req.guided_mode else None))
         decision = result.get("decision")
         model_info = f"{decision.provider.upper()}: {decision.model}" if decision else None
         return CockpitResponse(
@@ -88,6 +106,7 @@ async def cockpit(req: CockpitRequest) -> CockpitResponse:
             reasoning=result.get("reasoning"),
             finished=False,
             model_source=model_info,
+            degraded=bool(decision and decision.degraded),
         )
     except RuntimeError as e:
         return CockpitResponse(reply=f"⚠️ {e}", finished=False)
@@ -105,33 +124,29 @@ def _send_event(type_: str, payload: Any) -> str:
     return f"data: {_json.dumps({'type': type_, 'payload': payload}, ensure_ascii=False)}\n\n"
 
 
-def _split_think(text: str) -> tuple[str, str]:
-    """把 <think>…</think> 拆成（思维链, 干净正文）。"""
-    thinks = _THINK_RE.findall(text or "")
-    reasoning = "\n".join(t.strip() for t in thinks).strip()
-    clean = _THINK_RE.sub("", text or "").strip()
-    return reasoning, clean
-
-
 @router.post("/stream")
 async def free_chat_stream(req: ChatStreamRequest) -> StreamingResponse:
     """自由问答 SSE 流式版本（打字机效果）。
 
     Event 格式（每条均以 "data: <json>\\n\\n" 推送）：
-      - type="reasoning"  payload={"text": "..."}  —— 思维链（识别到 <think> 时立即发送）
+      - type="reasoning"  payload={"text": "..."}  —— 思维链（云端 reasoning_content 直转）
       - type="token"      payload={"text": "..."}  —— 逐 token 正文
       - type="done"       payload={"reply": "...", "reasoning": "...", "finished": bool}
       - type="error"      payload={"message": "..."}
 
-    适用场景：概念讲解、追问、自由对话等需要流式体验的交互。
-    出题/判题场景继续使用同步 POST /cockpit/（结构化响应，无打字机需求）。
+    v7.1：删除旧的 <think> 标签扫描状态机——它按闭标签拆包检测开标签，
+    流式半包必抛 ValueError 且开标签泄漏进展示文本；纯云端后思维链走
+    OpenAI 兼容的 reasoning_content 字段，chat_stream 已产出带类型事件，
+    这里逐条直转即可。
     """
+    router_inst = _get_router()
+
     async def event_stream() -> AsyncIterator[str]:
         # 防注入检测（与 AIRouter 内部逻辑保持一致）
         if req.message and router_inst._looks_like_injection(req.message):  # noqa: SLF001
-            yield _send_event("error", {"message": "我只回答数学学习相关的问题，换个数学问题试试！"})
-            yield _send_event("done", {"reply": "我只回答数学学习相关的问题，换个数学数学问题试试！",
-                                       "reasoning": "", "finished": False})
+            msg = "我只回答数学学习相关的问题，换个数学问题试试！"
+            yield _send_event("error", {"message": msg})
+            yield _send_event("done", {"reply": msg, "reasoning": "", "finished": False})
             return
 
         clean_message = router_inst._truncate(req.message or "")  # noqa: SLF001
@@ -145,83 +160,62 @@ async def free_chat_stream(req: ChatStreamRequest) -> StreamingResponse:
             return
 
         system = router_inst.CHAT_SYSTEM  # noqa: SLF001
+        if req.guided_mode:
+            system = system + GUIDED_SUFFIX
 
-        # 收集正文 token（用于组装完整回复）和 reasoning 片段
-        reasoning_parts: list[str] = []
-        in_think = False
-        think_buffer = ""
         collected: list[str] = []
+        reasoning_parts: list[str] = []
 
+        # 断连取消：客户端断开 SSE 时 Starlette 会在 yield 处抛 GeneratorExit/
+        # CancelledError——worker 线程感知不到，会把整段推理流吃完才退出。
+        # finally 里置 cancel 事件，worker 在下一个事件处 break：生成器关闭 →
+        # 底层 httpx 流式连接关闭 → 供应商侧随即中止生成。
+        import threading
+        cancel = threading.Event()
         try:
-            token_queue: asyncio.Queue[str | None] = asyncio.Queue()
+            event_queue: asyncio.Queue[tuple[str, str] | None] = asyncio.Queue()
             loop = asyncio.get_running_loop()
 
             def _stream_worker() -> None:
                 try:
-                    for token in router_inst.chat_stream(decision, clean_message, system=system, temperature=0.3):  # noqa: SLF001
-                        loop.call_soon_threadsafe(token_queue.put_nowait, token)
+                    for event in router_inst.chat_stream(decision, clean_message, system=system, temperature=0.3):
+                        if cancel.is_set():
+                            break
+                        loop.call_soon_threadsafe(event_queue.put_nowait, event)
+                except Exception as exc:  # noqa: BLE001 - 传回事件循环统一报错
+                    loop.call_soon_threadsafe(event_queue.put_nowait, ("error", str(exc)))
                 finally:
-                    loop.call_soon_threadsafe(token_queue.put_nowait, None)
+                    loop.call_soon_threadsafe(event_queue.put_nowait, None)
 
-            # 在线程池运行流式生成，不阻塞事件循环
             loop.run_in_executor(None, _stream_worker)
 
             while True:
-                token = await token_queue.get()
-                if token is None:
+                item = await event_queue.get()
+                if item is None:
                     break
-
-                collected.append(token)
-
-                # 实时检测 <think> 标签状态
-                think_buffer += token
-                while "<think>" in think_buffer:
-                    before, rest = think_buffer.split("</think>", 1)
-                    if before:
-                        # 前一段是 <think> 内容
-                        reasoning_parts.append(before)
-                        yield _send_event("reasoning", {"text": before})
-                    think_buffer = rest
-                    in_think = True
-
-                if in_think and "</think>" in think_buffer:
-                    # <think> 结束，清空缓冲区
-                    after_close = think_buffer.split("</think>", 1)[1]
-                    think_buffer = after_close
-                    in_think = False
-                    if think_buffer:
-                        yield _send_event("token", {"text": think_buffer})
-                        think_buffer = ""
-                elif not in_think:
-                    # <think> 外的内容直接发送
-                    if think_buffer:
-                        yield _send_event("token", {"text": think_buffer})
-                        think_buffer = ""
-
-            # 处理剩余缓冲区（理论上不应该有，但保险起见）
-            if think_buffer:
-                collected.append(think_buffer)
-                if in_think:
-                    reasoning_parts.append(think_buffer)
-                    yield _send_event("reasoning", {"text": think_buffer})
+                kind, text = item
+                if kind == "error":
+                    yield _send_event("error", {"message": text})
+                    yield _send_event("done", {"reply": "".join(collected),
+                                               "reasoning": "\n".join(reasoning_parts).strip(),
+                                               "finished": False})
+                    return
+                if kind == "reasoning":
+                    reasoning_parts.append(text)
+                    yield _send_event("reasoning", {"text": text})
                 else:
-                    yield _send_event("token", {"text": think_buffer})
-
-        except Exception as exc:  # noqa: BLE001
-            yield _send_event("error", {"message": str(exc)})
-            yield _send_event("done", {"reply": "", "reasoning": "", "finished": False})
-            return
-
-        # 组装完整回复
-        raw_text = "".join(collected)
-        reasoning = "\n".join(reasoning_parts).strip()
-        # 用通用解析清理残余 think 标签
-        _, clean_reply = _split_think(raw_text)
+                    collected.append(text)
+                    yield _send_event("token", {"text": text})
+        finally:
+            cancel.set()
 
         yield _send_event("done", {
-            "reply": clean_reply,
-            "reasoning": reasoning,
+            "reply": "".join(collected).strip(),
+            "reasoning": "\n".join(reasoning_parts).strip(),
             "finished": False,
+            # chat_stream 运行时降级会就地改写 decision——这里拿到的是实际服务者
+            "engine": {"provider": decision.provider, "model": decision.model,
+                       "degraded": bool(decision.degraded)},
         })
 
     return StreamingResponse(

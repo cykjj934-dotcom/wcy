@@ -1,16 +1,13 @@
-# 构建上下文瘦身：本地数据/缓存/前端脚手架一律不进镜像
 .git
+.gitignore
 .venv
-.apex-data
+__pycache__
+*.pyc
 .pytest_cache
-.claude
-test.db
-**/__pycache__
-**/*.pyc
-**/.DS_Store
-apex-web-ui/node_modules
-apex-web-ui/dist
+.mypy_cache
+.ruff_cache
 *.egg-info
-Dockerfile
-docker-compose.yml
-DEPLOY.md
+data
+node_modules
+**/__pycache__
+.DS_Store

@@ -3,10 +3,10 @@
 定义应用全局配置 :class:`AppConfig`，所有字段都有合理默认值，
 做到「零配置即可运行」。路径字段默认放在用户目录 ``~/.apex`` 下。
 
-AI 引擎架构（v5.7）：外部 API 为默认主引擎（DeepSeek/智谱/百炼等 OpenAI
-兼容格式），本地 Ollama 作为离线兜底；``prefer_local_model=True`` 可切回
-本地优先。API Key 一律加密落盘（api_key.enc / vision_key.enc），不进
-config.json 明文。
+AI 引擎架构（v8.0）：CPU Ollama + 云端 API 混合架构。
+- 不急、质量不敏感任务（出题/话术/富化）→ 本地 Ollama 省 API 钱
+- 必须高质量任务（压轴判题/证明）→ 云端 API 瀑布链
+- 本地不可用时自动降级到 API 兜底，反之亦然
 """
 
 from __future__ import annotations
@@ -23,12 +23,13 @@ HOT_UPDATABLE_FIELDS: frozenset[str] = frozenset(
         "daily_xp_goal",
         "ui_theme",
         "show_reasoning",
-        # 本地 Ollama 配置：设置页可改并热更新。
+        # 本地 Ollama：开关、地址、模型可热更新。
+        "ollama_enabled",
         "ollama_base_url",
         "ollama_model",
-        "ollama_timeout",
-        "prefer_local_model",
-        # 外部 API：开关、供应商、模型、预算、溢出阈值可热更新。
+        "ollama_model_fast",
+        "ollama_concurrency",
+        # 云端 API：开关、供应商、模型、预算、并发可热更新。
         "api_enabled",
         "api_provider",
         "api_base_url",
@@ -36,15 +37,19 @@ HOT_UPDATABLE_FIELDS: frozenset[str] = frozenset(
         "api_model_fast",
         "api_timeout",
         "api_monthly_budget",
-        "api_overflow_threshold",
-        # 视觉模型（Key 除外）。
+        "api_concurrency",
+        # 视觉 / Embedding（Key 除外）。
         "vision_provider",
         "vision_model",
+        "embed_provider",
+        "embed_model",
     }
 )
 
 # 打印/序列化时需要脱敏的敏感字段。
-SENSITIVE_FIELDS: frozenset[str] = frozenset({"api_key", "vision_api_key"})
+SENSITIVE_FIELDS: frozenset[str] = frozenset(
+    {"api_key", "vision_api_key", "deepseek_api_key", "gemini_api_key"}
+)
 
 _DEFAULT_DATA_DIR = Path.home() / ".apex"
 
@@ -68,29 +73,35 @@ class AppConfig(BaseModel):
     export_dir: Path = Field(default_factory=lambda: _DEFAULT_DATA_DIR / "exports")
     temp_dir: Path = Field(default_factory=lambda: _DEFAULT_DATA_DIR / "tmp")
 
-    # ---- 外部 API（默认主引擎；未配 Key 时自动回落本地 Ollama）----
-    api_enabled: bool = True                 # 总开关：关闭则永不调用外部 API
-    api_provider: str = "deepseek"           # deepseek / zhipu / dashscope / siliconflow / custom
-    api_key: str = ""                        # API 密钥（加密落盘，不进 config.json）
-    api_base_url: str = ""                   # 留空用供应商预设；custom 供应商必填
-    api_model: str = ""                      # strong 槽：批改/判题/对话/出题；留空用供应商预设
-    api_model_fast: str = ""                 # fast 槽：错因富化/导入增强；留空回落 strong 槽
-    api_timeout: int = Field(default=120, ge=10)
-    api_monthly_budget: float = Field(default=200.0, ge=0)  # 月预算上限（元），超限自动回落本地
-    api_overflow_threshold: int = Field(default=2, ge=0)    # 仅本地优先模式：排队超 N 个溢出到 API
+    # ---- 本地 Ollama（CPU 推理，零成本兜底）----
+    ollama_enabled: bool = False             # 纯云端架构：本地 Ollama 默认关闭；如需本地推理设 APEX_OLLAMA_ENABLED=1
+    ollama_base_url: str = "http://localhost:11434"  # Ollama 服务地址
+    ollama_model: str = "qwen3:8b"           # 主力 CPU 模型（日常出题/富化/简单判题）
+    ollama_model_fast: str = "qwen3:4b"      # 轻量 CPU 模型（高并发·对延迟敏感的场景）
+    ollama_concurrency: int = Field(default=2, ge=1)  # 本地并发上限（CPU 受限于核心数）
 
-    # ---- 视觉模型（拍照录题 / 扫描件 OCR；可独立配免费视觉档）----
+    # ---- 云端 API 引擎（v8.0：CPU Ollama + API 混合）----
+    api_enabled: bool = True                 # 总开关：关闭则永不调用外部 API
+    api_provider: str = "zhipu"              # 主供应商 zhipu（默认·免费）/ deepseek / gemini / dashscope / custom
+    api_key: str = ""                        # 主供应商 Key（密钥文件落盘，不进 config.json）
+    api_base_url: str = ""                   # 留空用供应商预设；custom 供应商必填
+    api_model: str = ""                      # strong 槽：压轴判改/出题；留空用供应商预设
+    api_model_fast: str = ""                 # fast 槽：常规判题/对话/富化；留空回落 strong 槽
+    api_timeout: int = Field(default=120, ge=10)
+    api_monthly_budget: float = Field(default=200.0, ge=0)  # 月预算上限（元），超限拒绝新请求
+    api_concurrency: int = Field(default=3, ge=1)           # 每供应商全局并发上限（免费档友好）
+    # 瀑布链副供应商 Key（可选；配上后压轴/证明档自动加入。云端首选环境变量注入）
+    deepseek_api_key: str = ""               # 压轴档 DeepSeek-V4-Pro / 兜底 V4-Flash
+    gemini_api_key: str = ""                 # 证明档 Gemini-2.5-Pro
+
+    # ---- 视觉模型（图片题识别；可独立配免费视觉档）----
     vision_provider: str = ""                # 留空 = 跟随 api_provider
-    vision_api_key: str = ""                 # 留空 = 跟随 api_key（加密落盘）
+    vision_api_key: str = ""                 # 留空 = 跟随 api_key
     vision_model: str = ""                   # 留空用供应商预设；解析不到则视觉功能不可用
 
-    # ---- 本地模型（Ollama：离线兜底 / 纯本地模式主力）----
-    ollama_base_url: str = "http://localhost:11434"
-    ollama_model: str = "qwen2.5-math:7b"  # 本地兜底主力：数学中文双强、显存友好
-    ollama_timeout: int = Field(default=120, ge=10)
-    # False = API 优先（有 Key 即用，断网/超预算自动回本地）；
-    # True  = 本地优先（仅排队溢出或 Ollama 离线才走 API），适合想省 token 或数据不出门的部署。
-    prefer_local_model: bool = False
+    # ---- 语义查重 Embedding（云端，默认智谱 embedding-3）----
+    embed_provider: str = ""                 # 留空 = 跟随 api_provider
+    embed_model: str = ""                    # 留空用 embedding-3；查重不可用时降级 difflib
 
     # ---- FSRS 记忆算法 ----
     fsrs_max_interval: int = Field(default=36500, ge=1)

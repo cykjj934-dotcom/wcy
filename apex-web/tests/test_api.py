@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -26,7 +28,8 @@ def _login_as(client: TestClient, username: str, password: str, grade: str = "�
     r = client.post("/api/auth/login", json={"username": username, "password": password})
     if not r.json().get("ok"):
         r = client.post("/api/auth/register",
-                        json={"username": username, "password": password, "grade": grade})
+                        json={"username": username, "password": password, "grade": grade,
+                              "admin_token": os.environ.get("APEX_ADMIN_TOKEN", "")})
         assert r.json().get("ok"), r.text
     return client
 
@@ -459,6 +462,103 @@ class TestAuth:
                              json={"username": "testadmin", "password": "wrong-pass"})
         assert r.json()["ok"] is False
 
+    def test_deactivated_account_cannot_login_and_session_dies(self, client):
+        """停用账号：新登录被拒 + 存量会话立即失效。"""
+        c2 = _make_client()
+        _login_as(c2, "deactivate_me", "test123456", grade="高一上")
+        assert c2.get("/api/auth/me").status_code == 200
+
+        # 管理员停用该账号
+        r = client.patch("/api/admin/accounts/deactivate_me",
+                         json={"action": "toggle_active"})
+        assert r.status_code == 200 and r.json()["is_active"] is False
+
+        # 存量会话立即失效
+        assert c2.get("/api/auth/me").status_code == 401
+        # 新登录被拒且提示停用
+        r = c2.post("/api/auth/login",
+                    json={"username": "deactivate_me", "password": "test123456"})
+        assert r.json()["ok"] is False
+        assert "停用" in r.json()["error"]
+
+        # 重新启用后恢复登录
+        r = client.patch("/api/admin/accounts/deactivate_me",
+                         json={"action": "toggle_active"})
+        assert r.json()["is_active"] is True
+        r = c2.post("/api/auth/login",
+                    json={"username": "deactivate_me", "password": "test123456"})
+        assert r.json()["ok"] is True
+
+    def test_admin_reset_password_keeps_login_working(self, client):
+        """管理员重置密码后，学生用新密码可登录（哈希格式必须与注册一致）。"""
+        c2 = _make_client()
+        _login_as(c2, "reset_me", "oldpass123", grade="高一上")
+        r = client.patch("/api/admin/accounts/reset_me",
+                         json={"action": "reset_password", "new_password": "newpass456"})
+        assert r.status_code == 200 and r.json()["ok"] is True
+        r = c2.post("/api/auth/login",
+                    json={"username": "reset_me", "password": "newpass456"})
+        assert r.json()["ok"] is True, r.text
+
+
+class TestBranding:
+    """白标品牌：公开读 / 管理员写 / 倒计时联动。"""
+
+    def test_anonymous_can_read_but_not_write(self, anon_client):
+        r = anon_client.get("/api/branding")
+        assert r.status_code == 200 and r.json()["branding"]["name"]
+        r = anon_client.put("/api/branding", json={"name": "黑客机构"})
+        assert r.status_code == 401
+
+    def test_admin_sets_brand_and_countdown_follows(self, client):
+        r = client.put("/api/branding", json={
+            "name": "启航教育", "tagline": "县中提分专家",
+            "exam_name": "专升本考试", "exam_date": "2099-04-12"})
+        assert r.status_code == 200
+        assert r.json()["branding"]["name"] == "启航教育"
+        g = client.get("/api/dashboard/").json()["gaokao"]
+        assert g["exam_name"] == "专升本考试" and g["date"] == "2099-04-12"
+        # 还原默认，避免影响同库其他用例
+        client.put("/api/branding", json={
+            "name": "Apex", "tagline": "数学满分系统",
+            "exam_name": "高考", "exam_date": ""})
+
+    def test_invalid_exam_date_rejected(self, client):
+        r = client.put("/api/branding", json={"exam_date": "2027年4月"})
+        assert r.status_code == 400
+
+
+class TestRegisterPolicy:
+    """v7.0：邀请码移除，注册策略恒不要求邀请码。"""
+
+    def test_no_invite_required(self, client):
+        r = client.get("/api/auth/register-policy")
+        assert r.json()["ok"] and r.json()["invite_required"] is False
+
+    def test_invite_endpoint_gone(self, client):
+        # /admin/invite 已删除
+        assert client.get("/api/admin/invite").status_code == 404
+
+
+class TestWeeklyPrintReport:
+    """家长周报打印页。"""
+
+    def test_self_report_renders(self, student_client):
+        r = student_client.get("/api/report/weekly/print")
+        assert r.status_code == 200
+        assert "学情周报" in r.text and "teststudent" in r.text
+
+    def test_admin_views_student_report(self, client):
+        c2 = _make_client()
+        _login_as(c2, "reportee", "stu123456", grade="高一上")
+        uid = c2.get("/api/auth/me").json()["user"]["id"]
+        r = client.get(f"/api/report/weekly/print?user_id={uid}")
+        assert r.status_code == 200 and "reportee" in r.text
+
+    def test_student_cannot_view_others(self, student_client):
+        r = student_client.get("/api/report/weekly/print?user_id=1")
+        assert r.status_code == 403
+
 
 class TestPermissions:
     def test_student_cannot_create_course(self, student_client):
@@ -483,7 +583,8 @@ class TestPermissions:
         assert r.json()["total_correct"] == 0
 
     def test_student_cannot_change_model(self, student_client):
-        r = student_client.post("/api/settings/", json={"ollama_model": "hack:1b"})
+        # v7.0：服务器级 AI 字段（供应商）仅管理员可改
+        r = student_client.post("/api/settings/", json={"api_provider": "deepseek"})
         assert r.json()["ok"] is False
 
 
@@ -765,6 +866,15 @@ class TestFavorites:
         r2 = client.post(f"/api/practice/favorite/{qid}").json()
         assert r2["favorited"] is False
 
+
+class TestTeacherHomeworkRegression:
+    def test_create_homework_seed_is_valid_int(self, client):
+        """回归：组卷 seed 必须对整型取模，不能对 int 切片（否则 500）。"""
+        r = client.post("/api/teacher/homework",
+                        json={"count": 1, "name": "回归测试作业"})
+        assert r.status_code == 200, r.text
+        assert r.json().get("ok") is True
+
     def test_favorites_are_per_user(self, client, student_client):
         qid = _create_choice_question(client)
         client.post(f"/api/practice/favorite/{qid}")
@@ -844,6 +954,132 @@ A. $y=x^2$  B. $y=x^3$  C. $y=|x|$  D. $y=x+1$
         assert r.status_code == 200 and len(r.json()["items"]) == 2
 
 
+class TestPureQuestionImport:
+    """v8.1 纯题目导入：无答案题入库 → 出题池门禁 → 答案补全后回归。
+
+    此前 commit_import 把缺答案的题全部跳过——用户导"纯题目文档"必然
+    全军覆没报"全部题目被跳过"，前端看起来就是导入永远失败。
+    """
+
+    def test_commit_accepts_missing_answers(self, client):
+        items = [
+            {"content": "纯题目导入测试一：计算 $2+3$ 的值。", "answer": "",
+             "question_type": "fill", "options": [], "category": "不等式",
+             "sub_category": "纯题目小模块甲", "difficulty": 0.4},
+            {"content": "纯题目导入测试二：下列函数为偶函数的是（ ）", "answer": "",
+             "question_type": "single_choice",
+             "options": [{"key": "A", "text": "$y=x$"}, {"key": "B", "text": "$y=x^2$"},
+                         {"key": "C", "text": "$y=x^3$"}],
+             "category": "函数与导数", "sub_category": "纯题目小模块乙", "difficulty": 0.4},
+        ]
+        r = client.post("/api/questions/import/commit", json={"items": items})
+        assert r.status_code == 200, r.text
+        data = r.json()
+        assert data["ok"] and data["created"] == 2
+        assert data["answers_pending"] == 2
+        assert sorted(data["answers_pending_ids"]) == sorted(data["question_ids"])
+
+    def test_missing_answer_excluded_until_filled(self, client):
+        from apex_web.api.context import get_main_db
+        items = [{"content": "门禁回归测试：计算 $7\\times 8$ 的值。", "answer": "",
+                  "question_type": "fill", "options": [], "category": "不等式",
+                  "sub_category": "门禁回归小模块Z", "difficulty": 0.4}]
+        data = client.post("/api/questions/import/commit", json={"items": items}).json()
+        assert data["ok"], data
+        qid = data["question_ids"][0]
+        # 无答案 → 专项取题拿不到（出题池门禁）
+        r = client.get("/api/practice/question?mode=special&sub_category=门禁回归小模块Z").json()
+        assert r["question"] is None
+        # 答案补上（等价于 AI 补全/人工编辑）→ 自动回归出题池
+        get_main_db().execute("UPDATE questions SET answer='$56$' WHERE id=?", (qid,))
+        r2 = client.get("/api/practice/question?mode=special&sub_category=门禁回归小模块Z").json()
+        assert r2["question"] is not None and r2["question"]["id"] == qid
+
+    def test_backfill_job_fills_answer_and_solution(self, client, monkeypatch):
+        from apex_web.api import question_family as qf
+        from apex_web.api.context import get_main_db
+        from apex_web.core import answer_gen
+        items = [{"content": "后台补答案测试：解方程 $x+1=3$。", "answer": "",
+                  "question_type": "fill", "options": [], "category": "不等式",
+                  "sub_category": "后台补答案小模块Q", "difficulty": 0.4}]
+        data = client.post("/api/questions/import/commit", json={"items": items}).json()
+        qid = data["question_ids"][0]
+        monkeypatch.setattr(
+            answer_gen, "generate_answer",
+            lambda content, qtype, options=None: {"answer": "$x=2$", "solution": "移项得 $x=2$。"})
+        qf._run_answer_backfill([qid])   # 同步跑，绕开后台线程
+        db = get_main_db()
+        assert db.query_one("SELECT answer FROM questions WHERE id=?", (qid,))["answer"] == "$x=2$"
+        sol = db.query_one("SELECT content FROM solutions WHERE question_id=?", (qid,))
+        assert sol and "x=2" in sol["content"]
+
+    def test_generate_answers_endpoints_admin_only(self, client, student_client):
+        assert student_client.post("/api/questions/generate-answers", json={}).status_code == 403
+        assert student_client.get("/api/questions/generate-answers/status").status_code == 403
+        s = client.get("/api/questions/generate-answers/status")
+        assert s.status_code == 200 and "missing" in s.json()
+
+
+class TestAnswerGenValidation:
+    def test_choice_answer_must_match_options(self):
+        from apex_web.core.answer_gen import validate_answer
+        opts = [{"key": "A"}, {"key": "B"}, {"key": "C"}, {"key": "D"}]
+        assert validate_answer("single_choice", opts, " b ") == "B"
+        assert validate_answer("single_choice", opts, "E") is None      # 选项外
+        assert validate_answer("single_choice", opts, "AB") is None     # 单选却多个
+        assert validate_answer("multi_choice", opts, "BA") == "AB"      # 排序规范化
+        assert validate_answer("multi_choice", opts, "A") is None       # 多选却一个
+        assert validate_answer("fill", [], "") is None
+        assert validate_answer("fill", [], "$x=2$") == "$x=2$"
+        assert validate_answer("fill", [], "过程" * 300) is None         # 把解答塞进 answer
+
+    def test_generate_answer_degrades_to_none(self, client):
+        # 测试环境 _complete 被 mock 成非 JSON 文本 / 或引擎不可用——两种情况都必须优雅返回 None
+        from apex_web.core.answer_gen import generate_answer
+        assert generate_answer("计算 $1+1$ 的值。", "fill", []) is None
+
+
+class TestPracticeModules:
+    def test_modules_lists_bank_categories(self, client):
+        client.post("/api/questions", json={
+            "content": "模块清单测试题：求 $3+4$ 的值。", "answer": "7",
+            "category": "复数", "sub_category": "模块清单小模块M",
+            "difficulty_stars": 2, "question_type": "fill", "options": [],
+        })
+        r = client.get("/api/practice/modules")
+        assert r.status_code == 200
+        mods = r.json()["modules"]
+        m = next((x for x in mods if x["category"] == "复数"), None)
+        assert m is not None and m["total"] >= 1
+        assert any(s["name"] == "模块清单小模块M" for s in m["subs"])
+
+    def test_weak_sub_pick_prefers_weakest(self, monkeypatch):
+        from apex_web.core import practice as p
+        stats = [
+            {"sub_category": "弱的", "attempts": 10, "accuracy": 0.2, "smoothed": 0.25},
+            {"sub_category": "强的", "attempts": 10, "accuracy": 0.9, "smoothed": 0.9},
+        ]
+        monkeypatch.setattr(p, "_weak_sub_stats", lambda db, cat: stats)
+        # rng 恒 0 → 必走补弱分支，且只会命中薄弱档（"强的"不参与）
+        assert p._pick_weak_sub(None, "数列", rng=lambda: 0.0)["sub_category"] == "弱的"
+        # rng 恒 0.99 → 三成探索分支，放弃定向补弱
+        assert p._pick_weak_sub(None, "数列", rng=lambda: 0.99) is None
+
+    def test_special_mode_surfaces_weak_focus(self, client, monkeypatch):
+        from apex_web.core import practice as p
+        client.post("/api/questions", json={
+            "content": "薄弱优先测试题：求 $5+6$ 的值。", "answer": "11",
+            "category": "数列", "sub_category": "薄弱优先小模块W",
+            "difficulty_stars": 2, "question_type": "fill", "options": [],
+        })
+        monkeypatch.setattr(p, "_pick_weak_sub", lambda db, cat, rng=None: {
+            "sub_category": "薄弱优先小模块W", "accuracy": 0.3, "attempts": 5, "smoothed": 0.33})
+        r = client.get("/api/practice/question?mode=special&category=数列").json()
+        assert r["question"] is not None
+        assert r["weak_focus"] and r["weak_focus"]["sub_category"] == "薄弱优先小模块W"
+        assert r["question"]["sub_category"] == "薄弱优先小模块W"
+
+
 class TestSubCategoryPractice:
     def test_special_by_sub_category(self, client):
         client.post("/api/questions", json={
@@ -882,10 +1118,12 @@ class TestAIGenerate:
 
 class TestFigureFilter:
     def test_missing_figure_question_excluded_from_practice(self, client):
-        # 建一道"如图"且无配图的题 → 不应从随机练习中抽出
+        # 建一道"如图"且**无法自动配图**的题 → 应保持缺图 → 不应从随机练习抽出。
+        # 注意：内容不能匹配 auto_plot 的规则（三角形/圆/函数/三棱锥等会被自动补图，
+        # 补图后就不再是"缺图题"，理应正常进池）——这里用统计表类题保证真无图。
         r = client.post("/api/questions", json={
-            "content": "如图，在三棱锥 $P-ABC$ 中求二面角大小（本题无配图，应被出题池排除）。",
-            "answer": "60°", "category": "立体几何", "difficulty_stars": 3,
+            "content": "如图，某地区近五年 GDP 数据见统计表（本题无配图，应被出题池排除）。",
+            "answer": "见表", "category": "统计", "difficulty_stars": 3,
             "question_type": "fill", "options": [],
         })
         qid = r.json()["id"]
@@ -895,6 +1133,13 @@ class TestFigureFilter:
                 "缺图的如图题不应进入出题池"
 
     def test_missing_figures_admin_list(self, client):
+        # 先创建一道含"如图"且无配图的题，确保缺图列表非空
+        # 注意：内容不能匹配 auto_plot 的正则（如三角形/圆/函数等），否则会被后台自动补图
+        client.post("/api/questions", json={
+            "content": "如图，某工厂的产量数据如下表所示（缺图测试题，无自动配图匹配）。",
+            "answer": "100", "category": "统计", "difficulty_stars": 2,
+            "question_type": "fill", "options": [],
+        })
         items = client.get("/api/questions/missing-figures").json()
         assert isinstance(items, list)
         assert any("如图" in i["content"] for i in items)
@@ -926,3 +1171,216 @@ class TestQuestionPoolSource:
         pool = client.get("/api/courses/question-pool?source=manual_mistake").json()
         assert pool and all("来源筛选" in q["content"] or True for q in pool)
         assert any("来源筛选测试题" in q["content"] for q in pool)
+
+
+# ═══════════════════════════════════════════════════════════════
+# v6.0 图形引擎：配图三字段 / 母题图回落 / 单题即时生成 / 交互 JSON
+# ═══════════════════════════════════════════════════════════════
+
+
+class TestFigurePipeline:
+    def _make_question(self, client, content, answer="9"):
+        r = client.post("/api/questions", json={
+            "content": content, "answer": answer,
+            "category": "平面解析几何", "sub_category": "圆",
+            "difficulty_stars": 2, "question_type": "fill", "options": [],
+        })
+        assert r.status_code == 200, r.text
+        return r.json()["id"]
+
+    def test_generate_figure_now_auto_plot(self, client):
+        """如图+显式方程 → auto_plot 秒出静态图，端点返回 ok。"""
+        qid = self._make_question(client, "如图，圆 $x^2+y^2-4x+2y-4=0$ 与直线相切。求半径。")
+        r = client.post(f"/api/questions/{qid}/generate-figure")
+        assert r.status_code == 200 and r.json()["ok"] is True
+        fig = client.get(f"/api/questions/{qid}/figure")
+        assert fig.status_code == 200
+        assert b"svg" in fig.content[:200].lower()
+
+    def test_generate_figure_requires_figure_keyword(self, client):
+        """非"如图"题不生成配图（needs_figure 门禁）。"""
+        qid = self._make_question(client, "求圆 $x^2+y^2=9$ 的半径。")
+        r = client.post(f"/api/questions/{qid}/generate-figure")
+        assert r.status_code == 200 and r.json()["ok"] is False
+
+    def test_generate_figure_admin_only(self, client, student_client):
+        qid = self._make_question(client, "如图，圆 $x^2+y^2=9$。")
+        r = student_client.post(f"/api/questions/{qid}/generate-figure")
+        assert r.status_code in (401, 403)
+
+    def test_child_falls_back_to_parent_figure(self, client):
+        """子题无图 → serve_figure 回落母题配图（9c）。"""
+        from apex_web.api.context import get_main_db
+        parent = self._make_question(client, "如图，圆 $x^2+y^2=16$ 与直线 $y=x$ 相交。")
+        assert client.post(f"/api/questions/{parent}/generate-figure").json()["ok"]
+        # 手工造一个子题（变式）
+        db = get_main_db()
+        child = self._make_question(client, "如图，圆 $x^2+y^2=16$ 与直线 $y=2x$ 相交（变式）。")
+        db.execute("UPDATE questions SET parent_id=? WHERE id=?", (parent, child))
+        r = client.get(f"/api/questions/{child}/figure")
+        assert r.status_code == 200  # 无自己的图，吃到母题的
+
+    def test_attach_figure_fields_batch(self, client):
+        from apex_web.api.context import get_main_db
+        from apex_web.core.practice import attach_figure_fields
+        db = get_main_db()
+        with_fig = self._make_question(client, "如图，圆 $x^2+y^2=25$。")
+        assert client.post(f"/api/questions/{with_fig}/generate-figure").json()["ok"]
+        no_fig = self._make_question(client, "纯文字题，无图无方程。")
+        items = [{"id": with_fig, "content": "如图，圆 $x^2+y^2=25$。"},
+                 {"id": no_fig, "content": "纯文字题，无图无方程。"}]
+        attach_figure_fields(db, items)
+        assert items[0]["has_figure"] is True and items[0]["figure_qid"] == with_fig
+        assert items[1]["has_figure"] is False
+        # v7.1：前端交互引擎已移除，figure_json 恒 None（字段保留做 API 兼容）
+        assert items[0]["figure_json"] is None
+        assert items[1]["figure_json"] is None
+
+    def test_attach_parent_fallback_qid(self, client):
+        from apex_web.api.context import get_main_db
+        from apex_web.core.practice import attach_figure_fields
+        db = get_main_db()
+        parent = self._make_question(client, "如图，抛物线 $y^2=8x$。")
+        assert client.post(f"/api/questions/{parent}/generate-figure").json()["ok"]
+        items = [{"id": 999999, "mother_id": parent, "content": "子题无图"}]
+        attach_figure_fields(db, items, parent_key="mother_id")
+        assert items[0]["has_figure"] is True
+        assert items[0]["figure_qid"] == parent          # 前端取图用母题 id
+
+    def test_pick_practice_questions_include_figure_fields(self, client):
+        from apex_web.api.context import get_main_db
+        from apex_web.core.practice import pick_practice_questions
+        picked = pick_practice_questions(get_main_db(), count=3)
+        for item in picked:
+            assert "has_figure" in item and "figure_qid" in item and "figure_json" in item
+
+
+class TestV62Security:
+    """v6.2 安全批端到端回归。"""
+
+    def test_csrf_enforced_for_public_ip(self, client):
+        """非回环来源的写请求必须带与 cookie 一致的 X-CSRF-Token。"""
+        # 先 GET 拿 csrf cookie
+        client.get("/api/health")
+        token = client.cookies.get("apex_csrf")
+        assert token
+        hdr = {"X-Real-IP": "203.0.113.7"}
+        # 无 header → 403
+        r = client.post("/api/practice/answer", json={"qid": 1, "answer": "1"}, headers=hdr)
+        assert r.status_code == 403, r.text
+        # header 与 cookie 不一致 → 403
+        r = client.post("/api/practice/answer", json={"qid": 1, "answer": "1"},
+                        headers={**hdr, "X-CSRF-Token": "forged"})
+        assert r.status_code == 403
+        # 一致 → 放行（进到业务层）
+        r = client.post("/api/practice/answer", json={"qid": 1, "answer": "1"},
+                        headers={**hdr, "X-CSRF-Token": token})
+        assert r.status_code != 403
+
+    def test_500_response_does_not_leak_paths(self, client, monkeypatch):
+        """500 响应只留 request_id，不回传 str(exc)（SQL 报错含表名/绝对路径）。"""
+        from apex_web.api import dashboard as dash_api
+
+        def boom():
+            raise RuntimeError("/Users/secret/.apex-data/knowledge.db: no such table questions")
+        monkeypatch.setattr(dash_api, "get_db", lambda: boom())
+        r = client.get("/api/dashboard/")
+        assert r.status_code == 500
+        body = r.json()
+        assert "error" not in body
+        assert ".apex-data" not in r.text and "no such table" not in r.text
+        assert body.get("request_id")
+
+    def test_routers_reject_anonymous(self):
+        """路由级 require_login：即使中间件失效也各自拒绝匿名（纵深防御）。"""
+        c = _make_client()
+        for path in ("/api/dashboard/", "/api/report/weekly", "/api/mistakes/"):
+            r = c.get(path)
+            assert r.status_code == 401, f"{path} -> {r.status_code}"
+
+    def test_audit_log_records_admin_actions(self, client):
+        c2 = _make_client()
+        _login_as(c2, "被审计者", "stu123456", grade="高一上")
+        r = client.patch("/api/admin/accounts/被审计者",
+                         json={"action": "toggle_active"})
+        assert r.json()["ok"]
+        client.patch("/api/admin/accounts/被审计者", json={"action": "toggle_active"})
+        logs = client.get("/api/admin/audit-log").json()
+        assert logs["ok"]
+        acts = [(i["action"], i["target"]) for i in logs["items"]]
+        assert ("account.toggle_active", "被审计者") in acts
+
+    def test_audit_log_admin_only(self, student_client):
+        assert student_client.get("/api/admin/audit-log").status_code == 403
+
+
+class TestV62GenerateQuota:
+    """学生 AI 出题每日配额（审计 #14）。"""
+
+    def test_student_quota_exhausts(self, student_client, monkeypatch):
+        from apex_web.api import practice as papi
+        monkeypatch.setattr(papi, "_STUDENT_DAILY_GEN_CAP", 2)
+        calls = []
+
+        def fake_generate(db, **kw):
+            calls.append(1)
+            return {"ok": True, "created": 0, "ids": [], "reason": "test"}
+        monkeypatch.setattr("apex_web.core.ai_generate.generate_for_topic", fake_generate)
+        for _ in range(2):
+            r = student_client.post("/api/practice/generate", json={"category": "数列"})
+            assert "今日 AI 出题次数已用完" not in (r.json().get("reason") or "")
+        r = student_client.post("/api/practice/generate", json={"category": "数列"})
+        assert "今日 AI 出题次数已用完" in r.json()["reason"]
+        assert len(calls) == 2
+
+
+class TestTeacherWorkspace:
+    """教师工作台端点（v6.3 修复：class-performance 跨学生库聚合，不再 500）。"""
+
+    def test_class_performance_no_500(self, client):
+        r = client.get("/api/teacher/class-performance")
+        assert r.status_code == 200, r.text
+        data = r.json()
+        assert data["ok"]
+        # 契约字段齐全（前端看板依赖）
+        for k in ("knowledge_mastery", "type_accuracy", "weekly_trend", "common_weaknesses"):
+            assert k in data and isinstance(data[k], list)
+
+    def test_class_performance_student_only(self, student_client):
+        # 教师端点仅管理员
+        assert student_client.get("/api/teacher/class-performance").status_code == 403
+
+    def test_intervention_runs(self, client):
+        c2 = _make_client()
+        _login_as(c2, "干预生", "stu123456", grade="高一上")
+        uid = c2.get("/api/auth/me").json()["user"]["id"]
+        r = client.post("/api/teacher/intervention", json={
+            "student_ids": [uid], "category": "函数与导数", "count": 3,
+        })
+        assert r.status_code == 200
+        data = r.json()
+        assert data["ok"] and str(uid) in data["students"]
+        assert "weaknesses" in data
+
+
+class TestGradeSolutionFallback:
+    """解答题批改的阻塞式回落端点。
+
+    回归意义：前端在 SSE 不可用时会退到 POST /practice/grade-solution，
+    而这个端点一度**根本不存在**——回落直接 404，学生看到"批改请求失败"。
+    反向代理未关缓冲、或企业网络掐掉 text/event-stream 时，SSE 就是不通的，
+    那时回落是唯一的路，不能是死路。
+    """
+
+    def test_blocking_endpoint_exists(self, client):
+        """端点必须注册（不能是 404）。"""
+        r = client.post("/api/practice/grade-solution",
+                        json={"qid": 1, "answer": "x=1", "duration_seconds": 10})
+        assert r.status_code != 404, "阻塞式批改端点缺失，SSE 失败时前端无路可走"
+
+    def test_both_grade_routes_registered(self, client):
+        """流式与阻塞式两条路径都在 OpenAPI 里。"""
+        paths = client.get("/openapi.json").json()["paths"]
+        assert "/api/practice/grade-solution" in paths
+        assert "/api/practice/grade-solution/stream" in paths
+        assert "post" in paths["/api/practice/grade-solution"]

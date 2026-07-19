@@ -34,7 +34,7 @@ def _domain_local(original: str, cause: ErrorCause) -> list[VariantCandidate]:
     kp = cause.knowledge_points or ["定义域"]
     return [
         VariantCandidate(
-            content=r"求函数 y = \sqrt{2^{x} - 4} 的定义域",
+            content=r"求函数 $y = \sqrt{2^{x} - 4}$ 的定义域",
             answer=r"[2, +\infty)",
             difficulty=0.5,
             trap="根号非负：被开方数需 ≥ 0（指数+根号双重）",
@@ -44,7 +44,7 @@ def _domain_local(original: str, cause: ErrorCause) -> list[VariantCandidate]:
             source="local",
         ),
         VariantCandidate(
-            content=r"求函数 y = \frac{1}{\log_{3}(x - 1)} 的定义域",
+            content=r"求函数 $y = \frac{1}{\log_{3}(x - 1)}$ 的定义域",
             answer=r"(1, 2) \cup (2, +\infty)",
             difficulty=0.65,
             trap="对数真数>0 且 分母≠0，双重陷阱",
@@ -61,7 +61,7 @@ def _formula_local(original: str, cause: ErrorCause) -> list[VariantCandidate]:
     kp = cause.knowledge_points or ["公式应用"]
     return [
         VariantCandidate(
-            content=r"已知 \log_{2}3 = a，用 a 表示 \log_{8}9",
+            content=r"已知 $\log_{2}3 = a$，用 $a$ 表示 $\log_{8}9$",
             answer="2a/3",
             difficulty=0.55,
             trap="换底公式中底数与真数的指数关系",
@@ -78,7 +78,7 @@ def _classification_local(original: str, cause: ErrorCause) -> list[VariantCandi
     kp = cause.knowledge_points or ["分类讨论"]
     return [
         VariantCandidate(
-            content=r"设 f(x) = ax^{2} + (a-1)x + 1，讨论 f(x) 在 [0, 1] 上的单调性",
+            content=r"设 $f(x) = ax^{2} + (a-1)x + 1$，讨论 $f(x)$ 在 $[0, 1]$ 上的单调性",
             answer="按 a 的取值分类讨论",
             difficulty=0.7,
             trap="二次项系数 a 是否为 0、对称轴位置双重分类",
@@ -95,7 +95,7 @@ def _compute_local(original: str, cause: ErrorCause) -> list[VariantCandidate]:
     kp = cause.knowledge_points or ["运算"]
     return [
         VariantCandidate(
-            content=r"计算 \frac{\sqrt{3}}{2}x^{2} - \frac{1}{3}x 在 x = \sqrt{3} 处的值",
+            content=r"计算 $\frac{\sqrt{3}}{2}x^{2} - \frac{1}{3}x$ 在 $x = \sqrt{3}$ 处的值",
             answer="3/2 - sqrt(3)/3",
             difficulty=0.5,
             trap="带根号系数与分数的混合运算，易算错符号",
@@ -112,7 +112,7 @@ def _concept_local(original: str, cause: ErrorCause) -> list[VariantCandidate]:
     kp = cause.knowledge_points or ["函数性质"]
     return [
         VariantCandidate(
-            content=r"判断函数 f(x) = x^{3} - x 的奇偶性，并说明理由",
+            content=r"判断函数 $f(x) = x^{3} - x$ 的奇偶性，并说明理由",
             answer="奇函数",
             difficulty=0.45,
             trap="奇偶性需先验证定义域关于原点对称",
@@ -129,7 +129,7 @@ def _method_local(original: str, cause: ErrorCause) -> list[VariantCandidate]:
     kp = cause.knowledge_points or ["解题方法"]
     return [
         VariantCandidate(
-            content=r"求 y = \frac{x^{2} + 2}{\sqrt{x^{2} + 1}} 的最小值",
+            content=r"求 $y = \frac{x^{2} + 2}{\sqrt{x^{2} + 1}}$ 的最小值",
             answer="2",
             difficulty=0.7,
             trap="直接求导很繁，换元 t=√(x²+1) 后用基本不等式更优",

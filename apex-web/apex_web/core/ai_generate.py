@@ -130,8 +130,9 @@ def _clean_stem(text: str) -> str:
 
 
 def _validate_item(item: dict[str, Any]) -> dict[str, Any] | None:
-    content = _clean_stem(str(item.get("content") or ""))
-    answer = str(item.get("answer") or "").strip()
+    from .util import sanitize_latex_content
+    content = sanitize_latex_content(_clean_stem(str(item.get("content") or "")))
+    answer = sanitize_latex_content(str(item.get("answer") or "").strip())
     if len(content) < 8 or not answer:
         return None
     qtype = str(item.get("question_type") or "fill").strip()
@@ -167,6 +168,96 @@ def _validate_item(item: dict[str, Any]) -> dict[str, Any] | None:
         "options": options, "difficulty": difficulty,
         "sub_category": str(item.get("sub_category") or "").strip(),
     }
+
+
+def _answers_agree(claimed: str, solved: str, qtype: str) -> bool | None:
+    """比对"声称答案"与"独立求解答案"。
+
+    Returns:
+        True  确认一致 / False 确认不一致（弃题）/ None 无法判定（放行）。
+    """
+    claimed = (claimed or "").strip()
+    solved = (solved or "").strip()
+    if not solved:
+        return None
+    if qtype in ("single_choice", "multi_choice"):
+        a = {c for c in claimed.upper() if c.isalpha()}
+        b = {c for c in solved.upper() if c.isalpha()}
+        if not b:
+            return None
+        return a == b
+    # 填空：先规范化直等，再上数学等价引擎；两侧都解析成功且判不等价才算"确认不一致"
+    if re.sub(r"\s+", "", claimed) == re.sub(r"\s+", "", solved):
+        return True
+    try:
+        from apex_math import check_equivalence
+        r = check_equivalence(claimed, solved)
+        if getattr(r, "is_equivalent", False):
+            return True
+        # 判不等价但置信度低（如未能真正解析）视为无法判定
+        if float(getattr(r, "confidence", 0) or 0) >= 0.8:
+            return False
+        return None
+    except Exception:  # noqa: BLE001  # 中文文字型答案等解析不了 → 无法判定
+        return None
+
+
+def verify_generated_items(router: Any, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """自洽校验（审计 #25）：让模型**独立重解**整批题，答案不一致的弃掉。
+
+    只发一次批量调用（成本可控）；solution 题（证明/多问）无单值答案跳过。
+    校验器自身故障（超时/输出不可解析）不拦截入库——宁可放行不瘫痪功能，
+    但"确认不一致"的题一定不入库：学生做到答案错误的题比缺题伤害大得多。
+    """
+    checkable = [(i, it) for i, it in enumerate(items)
+                 if it["question_type"] != "solution"]
+    if not checkable:
+        return items
+    numbered = "\n\n".join(
+        f"第{i + 1}题（{'选择题，只答字母' if it['question_type'].endswith('choice') else '填空题，只答最终结果'}）：\n"
+        + it["content"]
+        + ("\n选项：" + "；".join(f"{o['key']}. {o['text']}" for o in it["options"])
+           if it["options"] else "")
+        for i, (_, it) in enumerate(checkable)
+    )
+    prompt = (
+        "独立求解下列各题，不要参考任何已有答案。\n"
+        "只输出 JSON 数组，每题一个对象：[{\"index\": 1, \"answer\": \"...\"}]。\n"
+        "选择题 answer 只写字母（多选连写如 \"AB\"）；填空题只写最终结果（可用 LaTeX）。\n\n"
+        + numbered
+    )
+    try:
+        decision = router.decide(3, task_type="judge")
+        if not decision.usable:
+            return items
+        reply, _ = router._complete(  # noqa: SLF001
+            decision, prompt,
+            system="你是高考数学阅卷组长，逐题独立求解，只输出 JSON。",
+            temperature=0.1, timeout=300, use_cache=False,
+        )
+        solved_list = _parse_reply(reply)
+    except Exception as exc:  # noqa: BLE001
+        _logger.warning("出题自洽校验不可用（放行本批）：%s", exc)
+        return items
+    solved_by_idx: dict[int, str] = {}
+    for d in solved_list:
+        try:
+            solved_by_idx[int(d.get("index"))] = str(d.get("answer") or "")
+        except (TypeError, ValueError):
+            continue
+    if not solved_by_idx:
+        _logger.warning("出题自洽校验输出不可解析（放行本批）")
+        return items
+    dropped: list[str] = []
+    keep = set(range(len(items)))
+    for pos, (orig_idx, it) in enumerate(checkable):
+        verdict = _answers_agree(it["answer"], solved_by_idx.get(pos + 1, ""), it["question_type"])
+        if verdict is False:
+            keep.discard(orig_idx)
+            dropped.append(f"{it['content'][:30]}…（声称 {it['answer']!r} vs 复解 {solved_by_idx.get(pos + 1)!r}）")
+    if dropped:
+        _logger.warning("自洽校验弃题 %d 道：%s", len(dropped), " | ".join(dropped))
+    return [it for i, it in enumerate(items) if i in keep]
 
 
 def generate_for_topic(
@@ -207,7 +298,7 @@ def generate_for_topic(
         decision = router.decide(3, task_type="generate")
         if not decision.usable:
             return {"ok": False, "created": 0, "ids": [],
-                    "reason": "AI 引擎不可用（Ollama 未就绪且 API 未开启），无法现场出题"}
+                    "reason": "AI 引擎不可用：请在设置页填入云端 API Key（如智谱 GLM 永久免费）后再现场出题"}
         # 出题是批量长生成，放宽到 300s；use_cache=False 保证同一模块多次生成不重复
         reply, _reasoning = router._complete(  # noqa: SLF001
             decision, prompt,
@@ -223,6 +314,12 @@ def generate_for_topic(
     if not items:
         return {"ok": False, "created": 0, "ids": [],
                 "reason": "AI 输出无法解析为合格题目，请重试"}
+
+    # 自洽校验：独立重解一遍，答案对不上的题绝不入库（审计 #25）
+    items = verify_generated_items(router, items)
+    if not items:
+        return {"ok": False, "created": 0, "ids": [],
+                "reason": "生成的题目未通过答案自洽校验（复解结果与声称答案不一致），已全部丢弃，请重试"}
 
     from apex_db.crud import questions as questions_crud
     from apex_db.models import Question

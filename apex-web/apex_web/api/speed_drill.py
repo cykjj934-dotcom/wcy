@@ -15,7 +15,7 @@ LEVEL_NAMES = {"basic": "基础速练", "medium": "中等速练", "hard": "压�
 
 
 @router.get("/")
-async def get_drill(
+def get_drill(
     level: str = Query("basic", pattern="^(basic|medium|hard)$"),
     exclude_recent: bool = True,
     count: int = Query(15, ge=5, le=30),

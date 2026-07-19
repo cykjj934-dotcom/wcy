@@ -17,6 +17,7 @@ from sympy.parsing.sympy_parser import parse_expr, standard_transformations, imp
 
 from ._backend import apex_style, get_apex_color, get_curve_color, plt
 from .models import Asymptote, KeyPoint, KeyPointType, OutputFormat, PlotMetadata, PlotResult
+from .adaptive_sample import adaptive_sample
 from .utils import (
     auto_range,
     detect_piecewise,
@@ -49,7 +50,7 @@ def plot_function(
     label: str | None = None,
     samples: int = 800,
     dark: bool = True,
-    dpi: int = 150,
+    dpi: int = 200,
 ) -> PlotResult:
     """绘制单个函数图像，专业级渲染。
 
@@ -85,15 +86,29 @@ def plot_function(
         if detect_asymptotes:
             asymptotes = find_asymptotes(e, sym, *x_range)
 
-        # 采样（含渐近线检测）
-        xs, ys, va_xs = sample(e, sym, x_range[0], x_range[1], samples,
-                               detect_asymptotes=detect_asymptotes)
+        # 采样（自适应递归细分：相对挠度终止 + 解析极点断线 + 稳健视野截断）
+        xs, ys, va_xs = adaptive_sample(e, sym, x_range[0], x_range[1])
+
+        # 稳健 y 视野：未显式指定 y_range 时按有限采样值 + 关键点决定，
+        # 并保证 y=0 轴可见（此前吃 matplotlib 自动缩放，含极点函数被撑爆）。
+        if y_range is None:
+            fin = ys[np.isfinite(ys)]
+            if fin.size >= 8:
+                lo_q = float(np.percentile(fin, 2))
+                hi_q = float(np.percentile(fin, 98))
+                for kp in key_points:
+                    lo_q, hi_q = min(lo_q, kp.y), max(hi_q, kp.y)
+                lo_q, hi_q = min(lo_q, 0.0), max(hi_q, 0.0)
+                span = max(hi_q - lo_q, 1e-6)
+                y_range = (lo_q - span * 0.08, hi_q + span * 0.08)
 
         # 创建画布
         fig, ax = plt.subplots(figsize=(8, 5.5))
         ax.set_facecolor(get_apex_color("axes_bg"))
 
         # ── 绘制渐近线（垂直：虚线）──
+        _va_label_y = (y_range[1] * 0.9 if y_range
+                       else (float(np.nanmax(ys)) * 0.85 if np.isfinite(ys).any() else 5.0))
         for va in asymptotes + [Asymptote("vertical", vx, label=f"x={vx:.2f}")
                                  for vx in va_xs
                                  if not any(abs(a.value - vx) < 1e-6
@@ -102,9 +117,8 @@ def plot_function(
                 ax.axvline(va.value, color=get_apex_color("text_dim"),
                            linestyle="--", linewidth=1.2, alpha=0.6)
                 ax.annotate(va.label,
-                            (va.value + (x_range[1] - x_range[0]) * 0.01,
-                             (y_range[1] if y_range else 5) * 0.85),
-                            color=get_apex_color("text_dim"), fontsize=8,
+                            (va.value + (x_range[1] - x_range[0]) * 0.01, _va_label_y),
+                            color=get_apex_color("text_dim"), fontsize=10,
                             rotation=90, va="top")
             elif va.type == "horizontal":
                 ax.axhline(va.value, color=get_apex_color("text_dim"),
@@ -166,7 +180,7 @@ def plot_functions(
     labels: list[str] | None = None,
     samples: int = 800,
     dark: bool = True,
-    dpi: int = 150,
+    dpi: int = 200,
     grid: bool = True,
 ) -> PlotResult:
     """在同一坐标系绘制多个函数用于对比。
@@ -196,7 +210,8 @@ def plot_functions(
         for i, expr in enumerate(exprs):
             e = to_expr(expr)
             sym = main_symbol(e)
-            xs, ys, _ = sample(e, sym, x_range[0], x_range[1], samples)
+            # 自适应细分采样（替代旧 uniform linspace）
+            xs, ys, _ = adaptive_sample(e, sym, x_range[0], x_range[1])
             lbl = labels[i] if labels and i < len(labels) else _pretty(e)
             color = get_curve_color(i)
             ax.plot(xs, ys, label=lbl, color=color, linewidth=2.5,
@@ -222,7 +237,7 @@ def plot_implicit(
     samples: int = 400,
     title: str | None = None,
     dark: bool = True,
-    dpi: int = 150,
+    dpi: int = 200,
 ) -> PlotResult:
     """绘制隐函数 f(x,y)=0 的图像（等高线法）。
 
@@ -286,7 +301,7 @@ def plot_piecewise(
     title: str | None = None,
     samples: int = 500,
     dark: bool = True,
-    dpi: int = 150,
+    dpi: int = 200,
 ) -> PlotResult:
     """绘制分段函数。
 
@@ -315,8 +330,8 @@ def plot_piecewise(
             sym = main_symbol(e)
             color = colors[i] if colors and i < len(colors) else get_curve_color(i)
 
-            # 解析条件区间
-            cond_lo, cond_hi = _parse_condition_range(cond_str, x_range)
+            # 解析条件区间（含端点开闭：x<0 与 x≤0 必须画出不同的端点圈）
+            cond_lo, cond_hi, lo_closed, hi_closed = _parse_condition(cond_str, x_range)
 
             # 采样
             n_local = max(50, int(samples * (cond_hi - cond_lo) / (x_range[1] - x_range[0])))
@@ -333,6 +348,19 @@ def plot_piecewise(
             lbl = _pretty(e)
             ax.plot(xs, ys, color=color, linewidth=2.5, zorder=3,
                     label=lbl, antialiased=True)
+
+            # 端点开闭圈（教材语义：实心=取到，空心=取不到）。
+            # 只画条件里显式给出的边界（±∞ 侧/画布边缘不画）。
+            for bx, closed, is_bound in ((cond_lo, lo_closed, cond_lo > x_range[0] + 1e-9),
+                                         (cond_hi, hi_closed, cond_hi < x_range[1] - 1e-9)):
+                if not is_bound:
+                    continue
+                by = _safe_point(func, bx)
+                if not np.isfinite(by):
+                    continue
+                ax.scatter([bx], [by], s=42, zorder=9,
+                           facecolors=color if closed else get_apex_color("axes_bg"),
+                           edgecolors=color, linewidths=1.6)
 
             # 检测区间内关键点
             try:
@@ -402,7 +430,7 @@ def _annotate_points(ax, points: list[KeyPoint], *, dark: bool = True) -> None:
             p.label, (p.x, p.y),
             textcoords="offset points",
             xytext=(8, y_offset),
-            fontsize=8.5,
+            fontsize=10.5,
             color=color,
             fontweight="bold",
             bbox=dict(facecolor=get_apex_color("axes_bg"), alpha=0.75,
@@ -414,43 +442,53 @@ def _pretty(expr: sp.Expr) -> str:
     return str(expr)
 
 
+def _parse_condition(
+    cond_str: str,
+    default_range: tuple[float, float],
+) -> tuple[float, float, bool, bool]:
+    """解析条件为 ``(lo, hi, lo_closed, hi_closed)``。
+
+    端点开闭是分段函数图的核心信息（连续性/取值归属），旧实现把严格与
+    非严格不等号一视同仁，无法画出实心/空心端点圈。
+    """
+    import re
+    cond = cond_str.strip().strip("()").replace("≤", "<=").replace("≥", ">=")
+    lo, hi = default_range
+    num = r"-?\d+(?:\.\d+)?"
+    # 两侧式 a < x < b / a <= x <= b
+    m = re.match(rf"^\s*({num})\s*(<=|<)\s*x\s*(<=|<)\s*({num})\s*$", cond)
+    if m:
+        return (float(m.group(1)), float(m.group(4)),
+                m.group(2) == "<=", m.group(3) == "<=")
+    # x 在左：x < a → (lo, a)；x > a → (a, hi)
+    m = re.match(rf"^\s*x\s*(<=|>=|<|>)\s*({num})\s*$", cond)
+    if m:
+        val = float(m.group(2))
+        op = m.group(1)
+        if op in ("<", "<="):
+            return (lo, val, False, op == "<=")
+        return (val, hi, op == ">=", False)
+    # x 在右：a < x → (a, hi)；a > x → (lo, a)
+    m = re.match(rf"^\s*({num})\s*(<=|>=|<|>)\s*x\s*$", cond)
+    if m:
+        val = float(m.group(1))
+        op = m.group(2)
+        if op in ("<", "<="):
+            return (val, hi, op == "<=", False)
+        return (lo, val, False, op == ">=")
+    nums = re.findall(num, cond)
+    if len(nums) >= 2:
+        return (float(nums[0]), float(nums[1]), True, True)
+    return (lo, hi, False, False)
+
+
 def _parse_condition_range(
     cond_str: str,
     default_range: tuple[float, float],
 ) -> tuple[float, float]:
-    """解析条件如 "(x < 0)" 为数值区间。"""
-    import re
-    cond = cond_str.strip().strip("()")
-    lo, hi = default_range
-    if "<=" in cond:
-        parts = cond.split("<=")
-        try:
-            return (float(parts[1].strip()), default_range[1])
-        except ValueError:
-            return default_range
-    elif ">=" in cond:
-        parts = cond.split(">=")
-        try:
-            return (float(parts[1].strip()), default_range[1])
-        except ValueError:
-            return default_range
-    elif "<" in cond:
-        parts = cond.split("<")
-        try:
-            return (default_range[0], float(parts[1].strip()))
-        except ValueError:
-            return default_range
-    elif ">" in cond:
-        parts = cond.split(">")
-        try:
-            return (float(parts[1].strip()), default_range[1])
-        except ValueError:
-            return default_range
-    # 简单数值区间
-    nums = re.findall(r"-?\d+\.?\d*", cond)
-    if len(nums) >= 2:
-        return (float(nums[0]), float(nums[1]))
-    return default_range
+    """兼容旧签名：只要区间不要开闭。"""
+    lo, hi, _, _ = _parse_condition(cond_str, default_range)
+    return (lo, hi)
 
 
 def _safe_point(func, x: float) -> float:
@@ -459,3 +497,122 @@ def _safe_point(func, x: float) -> float:
         return v.real if abs(v.imag) < 1e-9 else float("nan")
     except Exception:
         return float("nan")
+
+
+def plot_polar(
+    r_expr: str | sp.Expr,
+    *,
+    theta_range: tuple[float, float] = (0.0, 2 * np.pi),
+    title: str | None = None,
+    samples: int = 720,
+    dark: bool = True,
+    dpi: int = 200,
+) -> PlotResult:
+    """绘制极坐标曲线 ρ=f(θ)（高考极坐标与参数方程选考题）。
+
+    在直角坐标系中绘制（x=ρcosθ, y=ρsinθ），带极点与极轴标注，
+    等比例坐标——圆看起来才是圆。
+
+    Args:
+        r_expr: ρ 关于 θ 的表达式（变量名 theta 或 t 均可）。
+        theta_range: θ 取值范围。
+        title: 标题。
+        samples: 采样点数。
+        dark: 深色主题。
+        dpi: 输出 DPI。
+    """
+    e = to_expr(r_expr)
+    syms = sorted(e.free_symbols, key=lambda s: s.name)
+    sym = syms[0] if syms else sp.Symbol("theta")
+
+    theta = np.linspace(theta_range[0], theta_range[1], samples)
+    try:
+        func = sp.lambdify(sym, e, modules=["numpy"])
+        r = np.asarray(func(theta), dtype=float)
+        if r.ndim == 0:
+            r = np.full_like(theta, float(r))
+    except Exception:
+        func = sp.lambdify(sym, e, modules=["numpy"])
+        r = np.array([_safe_point(func, t) for t in theta])
+    r = np.where(np.isfinite(r), r, np.nan)
+
+    xs = r * np.cos(theta)
+    ys = r * np.sin(theta)
+
+    with apex_style(dark=dark, dpi=dpi):
+        fig, ax = plt.subplots(figsize=(7, 7))
+        ax.set_facecolor(get_apex_color("axes_bg"))
+        ax.axhline(0, color=get_apex_color("zero_line"), linewidth=0.8, zorder=1)
+        ax.axvline(0, color=get_apex_color("zero_line"), linewidth=0.8, zorder=1)
+        ax.grid(True, linestyle="--", alpha=0.35, linewidth=0.5, zorder=0)
+        ax.set_aspect("equal", adjustable="datalim")
+        ax.plot(xs, ys, color=get_apex_color("curve_primary"), linewidth=2.5, zorder=3)
+        # 极点 O 与极轴（x 正半轴）
+        ax.scatter([0], [0], color=get_apex_color("highlight"), s=60, zorder=10)
+        ax.annotate("O", (0, 0), textcoords="offset points", xytext=(-12, -14),
+                    fontsize=12, fontweight="bold", color=get_apex_color("label"))
+        finite = np.isfinite(xs) & np.isfinite(ys)
+        x_max = float(np.max(np.abs(xs[finite]))) if finite.any() else 1.0
+        ax.annotate("极轴", (x_max * 1.02, 0), fontsize=10,
+                    color=get_apex_color("text_dim"))
+        ax.set_title(title or f"ρ = {e}", fontsize=14, fontweight="bold", pad=16)
+        fig.tight_layout()
+
+    return PlotResult(fig, [], ax.get_title(),
+                      {"type": "polar", "expression": str(e)})
+
+
+def plot_parametric(
+    x_expr: str | sp.Expr,
+    y_expr: str | sp.Expr,
+    *,
+    t_range: tuple[float, float] = (0.0, 2 * np.pi),
+    title: str | None = None,
+    samples: int = 720,
+    dark: bool = True,
+    dpi: int = 200,
+) -> PlotResult:
+    """绘制参数方程曲线 x=f(t), y=g(t)。
+
+    Args:
+        x_expr, y_expr: 关于参数（t/theta）的表达式。
+        t_range: 参数范围。
+        title: 标题。
+        samples: 采样点数。
+        dark: 深色主题。
+        dpi: 输出 DPI。
+    """
+    ex, ey = to_expr(x_expr), to_expr(y_expr)
+    syms = sorted(ex.free_symbols | ey.free_symbols, key=lambda s: s.name)
+    sym = syms[0] if syms else sp.Symbol("t")
+
+    ts = np.linspace(t_range[0], t_range[1], samples)
+
+    def _vals(e: sp.Expr) -> np.ndarray:
+        try:
+            func = sp.lambdify(sym, e, modules=["numpy"])
+            v = np.asarray(func(ts), dtype=float)
+            if v.ndim == 0:
+                v = np.full_like(ts, float(v))
+        except Exception:
+            func = sp.lambdify(sym, e, modules=["numpy"])
+            v = np.array([_safe_point(func, t) for t in ts])
+        return np.where(np.isfinite(v), v, np.nan)
+
+    xs, ys = _vals(ex), _vals(ey)
+
+    with apex_style(dark=dark, dpi=dpi):
+        fig, ax = plt.subplots(figsize=(7, 7))
+        ax.set_facecolor(get_apex_color("axes_bg"))
+        ax.axhline(0, color=get_apex_color("zero_line"), linewidth=0.8, zorder=1)
+        ax.axvline(0, color=get_apex_color("zero_line"), linewidth=0.8, zorder=1)
+        ax.grid(True, linestyle="--", alpha=0.35, linewidth=0.5, zorder=0)
+        ax.set_aspect("equal", adjustable="datalim")
+        ax.plot(xs, ys, color=get_apex_color("curve_primary"), linewidth=2.5, zorder=3)
+        ax.set_title(title or f"x={ex}, y={ey}", fontsize=14, fontweight="bold", pad=16)
+        ax.set_xlabel("x", fontsize=13, labelpad=10)
+        ax.set_ylabel("y", fontsize=13, labelpad=10)
+        fig.tight_layout()
+
+    return PlotResult(fig, [], ax.get_title(),
+                      {"type": "parametric", "x": str(ex), "y": str(ey)})

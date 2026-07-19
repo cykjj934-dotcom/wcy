@@ -13,7 +13,7 @@ from .exceptions import PlotError
 from .models import PlotResult
 
 
-def _new_axes(title: str, *, dark: bool = True, dpi: int = 150):
+def _new_axes(title: str, *, dark: bool = True, dpi: int = 200):
     """创建专业 2D 坐标区。"""
     with apex_style(dark=dark, dpi=dpi):
         fig, ax = plt.subplots(figsize=(7, 7))
@@ -34,7 +34,7 @@ def _annotate_label(ax, pos: tuple[float, float], text: str,
     """统一标注样式。"""
     ax.annotate(
         text, pos, textcoords="offset points",
-        xytext=offset, fontsize=9.5,
+        xytext=offset, fontsize=12,
         color=color or get_apex_color("label"),
         fontweight="bold",
         bbox=dict(facecolor=get_apex_color("axes_bg"), alpha=0.8,
@@ -50,7 +50,7 @@ def plot_triangle(
     show_angles: bool = False,
     title: str | None = None,
     dark: bool = True,
-    dpi: int = 150,
+    dpi: int = 200,
 ) -> PlotResult:
     """绘制三角形，标注顶点和边长。
 
@@ -84,7 +84,7 @@ def plot_triangle(
     vertex_labels = ["A", "B", "C"]
     for i, pt in enumerate(v):
         ax.scatter([pt[0]], [pt[1]], color=get_apex_color("highlight"),
-                  s=60, zorder=10, edgecolors="white" if dark else "black",
+                  s=90, zorder=10, edgecolors="white" if dark else "black",
                   linewidth=1.2)
         if show_labels:
             _annotate_label(ax, (pt[0], pt[1]), vertex_labels[i],
@@ -108,7 +108,7 @@ def plot_triangle(
     # 角度标注
     if show_angles:
         for i in range(3):
-            _draw_angle_arc(ax, v, i, radius=0.5, color=dark)
+            _draw_angle_arc(ax, v, i, radius=0.5, dark=dark)
 
     ax.autoscale()
     pad = max(np.ptp(v[:, 0]), np.ptp(v[:, 1])) * 0.15 + 0.5
@@ -129,24 +129,25 @@ def _draw_angle_arc(ax, v, idx, radius=0.5, dark=True, color_override=None):
     v2 = nxt - curr
     angle1 = float(np.arctan2(v1[1], v1[0]))
     angle2 = float(np.arctan2(v2[1], v2[0]))
-    # 优弧/劣弧
+    # 统一成 CCW 扫角；若扫角超过 π 说明扫到了角的外侧（顶点顺序为顺时针时
+    # 必然发生），换方向改画劣弧——三角形内角必 < 180°
     if angle2 < angle1:
         angle2 += 2 * np.pi
+    if angle2 - angle1 > np.pi:
+        angle1, angle2 = angle2, angle1 + 2 * np.pi
     arc_angles = np.linspace(angle1, angle2, 40)
     arc_x = curr[0] + radius * np.cos(arc_angles)
     arc_y = curr[1] + radius * np.sin(arc_angles)
-    color = color_override or "#f39c12" if dark else "#d35400"
+    color = color_override if color_override is not None else ("#f39c12" if dark else "#d35400")
     ax.plot(arc_x, arc_y, color=color, linewidth=1.5, alpha=0.8, zorder=4)
-    # 角度值
-    angle_deg = abs(np.degrees(angle2 - angle1)) % 360
-    if angle_deg > 180:
-        angle_deg = 360 - angle_deg
+    # 角度值（扫角经上面规整后必 < 180°）
+    angle_deg = np.degrees(angle2 - angle1)
     mid_angle = (angle1 + angle2) / 2
     label_r = radius * 1.4
     ax.annotate(f"{angle_deg:.1f}°",
                 (curr[0] + label_r * np.cos(mid_angle),
                  curr[1] + label_r * np.sin(mid_angle)),
-                fontsize=8, color=color, fontweight="bold",
+                fontsize=10, color=color, fontweight="bold",
                 ha="center", va="center")
 
 
@@ -157,7 +158,7 @@ def plot_circle(
     title: str | None = None,
     show_radius: bool = True,
     dark: bool = True,
-    dpi: int = 150,
+    dpi: int = 200,
 ) -> PlotResult:
     """绘制专业圆形，标注圆心与半径。
 
@@ -183,7 +184,7 @@ def plot_circle(
 
     # 圆心
     ax.scatter([cx], [cy], color=get_apex_color("highlight"),
-              s=60, zorder=10, edgecolors="white" if dark else "black",
+              s=90, zorder=10, edgecolors="white" if dark else "black",
               linewidth=1.2)
     _annotate_label(ax, (cx, cy), f"({cx:.1f},{cy:.1f})",
                    color=get_apex_color("label"))
@@ -211,7 +212,7 @@ def plot_ellipse(
     *,
     title: str | None = None,
     dark: bool = True,
-    dpi: int = 150,
+    dpi: int = 200,
 ) -> PlotResult:
     """绘制专业椭圆，标注焦点、半轴、离心率。
 
@@ -254,13 +255,13 @@ def plot_ellipse(
 
     for f in foci:
         ax.scatter([f[0]], [f[1]], color=get_apex_color("highlight"),
-                  s=50, zorder=10)
+                  s=80, zorder=10)
         _annotate_label(ax, (f[0], f[1]), f"F(±{c:.2f})",
                        color=get_apex_color("label"))
 
     eccentricity = round(c / major, 4)
     ax.text(0.98, 0.02, f"e = {eccentricity}",
-            transform=ax.transAxes, fontsize=9,
+            transform=ax.transAxes, fontsize=12,
             color=get_apex_color("text_dim"),
             ha="right", va="bottom",
             bbox=dict(facecolor=get_apex_color("axes_bg"),
@@ -273,7 +274,8 @@ def plot_ellipse(
 
     return PlotResult(
         fig, [], ax.get_title(),
-        {"foci": foci, "eccentricity": eccentricity, "a": a, "b": b},
+        {"foci": foci, "eccentricity": eccentricity, "a": a, "b": b,
+         "center": (cx, cy)},
     )
 
 
@@ -281,17 +283,19 @@ def plot_parabola(
     p: float,
     *,
     horizontal: bool = False,
+    vertex: tuple[float, float] = (0.0, 0.0),
     x_range: tuple[float, float] = (-10, 10),
     title: str | None = None,
     dark: bool = True,
-    dpi: int = 150,
+    dpi: int = 200,
 ) -> PlotResult:
     """绘制专业抛物线，标注焦点和准线。
 
     Args:
-        p: 焦准距。
-        horizontal: True=开口向右, False=开口向上。
-        x_range: 取值范围。
+        p: 焦准距（可为负：horizontal 时负=开口向左，竖直时负=开口向下）。
+        horizontal: True=对称轴为 x 轴（y²=2px），False=对称轴为 y 轴（x²=2py）。
+        vertex: 顶点坐标。
+        x_range: 参数取值范围。
         title: 标题。
         dark: 深色主题。
         dpi: 输出 DPI。
@@ -302,26 +306,27 @@ def plot_parabola(
         title or ("抛物线 y²=2px" if horizontal else "抛物线 x²=2py"),
         dark=dark, dpi=dpi,
     )
+    vx, vy = vertex
 
     t = np.linspace(x_range[0], x_range[1], 600)
     if horizontal:
-        y = t
-        x = y**2 / (2 * p)
-        focus = (p / 2, 0.0)
-        directrix_x = -p / 2
+        y = vy + t
+        x = vx + t**2 / (2 * p)
+        focus = (vx + p / 2, vy)
+        directrix_x = vx - p / 2
         ax.axvline(directrix_x, color=get_apex_color("text_dim"),
                   linestyle="--", linewidth=1.2, alpha=0.6)
-        _annotate_label(ax, (directrix_x, max(x_range) * 0.7),
+        _annotate_label(ax, (directrix_x, vy + max(x_range) * 0.7),
                        f"准线 x={directrix_x:.2f}",
                        color=get_apex_color("text_dim"))
     else:
-        x = t
-        y = x**2 / (2 * p)
-        focus = (0.0, p / 2)
-        directrix_y = -p / 2
+        x = vx + t
+        y = vy + t**2 / (2 * p)
+        focus = (vx, vy + p / 2)
+        directrix_y = vy - p / 2
         ax.axhline(directrix_y, color=get_apex_color("text_dim"),
                   linestyle="--", linewidth=1.2, alpha=0.6)
-        _annotate_label(ax, (max(x_range) * 0.5, directrix_y),
+        _annotate_label(ax, (vx + max(x_range) * 0.5, directrix_y),
                        f"准线 y={directrix_y:.2f}",
                        color=get_apex_color("text_dim"))
 
@@ -330,13 +335,14 @@ def plot_parabola(
 
     # 焦点
     ax.scatter([focus[0]], [focus[1]], color=get_apex_color("highlight"),
-              s=50, zorder=10)
+              s=80, zorder=10)
     _annotate_label(ax, focus, f"焦点({focus[0]:.2f},{focus[1]:.2f})",
                    color=get_apex_color("label"))
 
     fig.tight_layout()
     return PlotResult(fig, [], ax.get_title(),
-                     {"focus": focus, "p": p})
+                     {"focus": focus, "p": p, "vertex": (vx, vy),
+                      "orientation": "horizontal" if horizontal else "vertical"})
 
 
 def plot_line(
@@ -347,7 +353,7 @@ def plot_line(
     x_range: tuple[float, float] = (-10, 10),
     title: str | None = None,
     dark: bool = True,
-    dpi: int = 150,
+    dpi: int = 200,
 ) -> PlotResult:
     """绘制专业直线（斜截式或两点式）。
 
@@ -379,7 +385,7 @@ def plot_line(
                           f"k={k:.2f}, b={b:.2f}",
                           color=get_apex_color("text_dim"))
         ax.scatter([x1, x2], [y1, y2], color=get_apex_color("highlight"),
-                  s=60, zorder=10)
+                  s=90, zorder=10)
         _annotate_label(ax, (x1, y1), f"({x1},{y1})",
                        color=get_apex_color("label"))
         _annotate_label(ax, (x2, y2), f"({x2},{y2})",
@@ -405,7 +411,7 @@ def plot_vectors(
     labels: list[str] | None = None,
     title: str | None = None,
     dark: bool = True,
-    dpi: int = 150,
+    dpi: int = 200,
 ) -> PlotResult:
     """绘制专业平面向量（带箭头+标注）。
 
@@ -434,7 +440,7 @@ def plot_vectors(
             f"{lbl}\n|{lbl}|={magnitude:.2f}",
             (origin[0] + vx, origin[1] + vy),
             textcoords="offset points", xytext=(8, 8),
-            fontsize=9, color=color, fontweight="bold",
+            fontsize=12, color=color, fontweight="bold",
             bbox=dict(facecolor=get_apex_color("axes_bg"),
                      alpha=0.75, edgecolor="none", pad=1.5),
         )
@@ -447,3 +453,84 @@ def plot_vectors(
     ax.set_ylim(min(all_y) - pad, max(all_y) + pad)
     fig.tight_layout()
     return PlotResult(fig, [], ax.get_title(), {"count": len(vectors)})
+
+
+def plot_hyperbola(
+    a: float,
+    b: float,
+    center: tuple[float, float] = (0.0, 0.0),
+    *,
+    orientation: str = "horizontal",
+    title: str | None = None,
+    dark: bool = True,
+    dpi: int = 200,
+) -> PlotResult:
+    """绘制专业双曲线，标注焦点、渐近线、实轴。
+
+    Args:
+        a: 实半轴长度（沿焦点所在轴）。
+        b: 虚半轴长度。
+        center: 中心坐标。
+        orientation: ``"horizontal"``＝焦点在 x 方向（x²/a²−y²/b²=1），
+            ``"vertical"``＝焦点在 y 方向（y²/a²−x²/b²=1）。
+        title: 标题。
+        dark: 深色主题。
+        dpi: 输出 DPI。
+    """
+    if a <= 0 or b <= 0:
+        raise PlotError("a, b 必须为正数。")
+    vertical = orientation == "vertical"
+    fig, ax = _new_axes(
+        title or (f"双曲线 y²/{a}² − x²/{b}² = 1" if vertical
+                  else f"双曲线 x²/{a}² − y²/{b}² = 1"),
+        dark=dark, dpi=dpi,
+    )
+    cx, cy = center
+
+    # 以"沿实轴方向 u、垂直方向 v"参数化两支：u = ±a·cosh(t)，v = b·sinh(t)
+    t = np.linspace(-2.4, 2.4, 400)
+    for sign in (1.0, -1.0):
+        u = sign * a * np.cosh(t)
+        v = b * np.sinh(t)
+        xs, ys = (cx + v, cy + u) if vertical else (cx + u, cy + v)
+        ax.plot(xs, ys, color=get_apex_color("curve_primary"),
+                linewidth=2.5, zorder=3)
+
+    # 渐近线（过中心）：horizontal 斜率 ±b/a；vertical 斜率 ±a/b
+    slope = (a / b) if vertical else (b / a)
+    span = max(a, b) * 4
+    x_asym = np.array([cx - span, cx + span])
+    for s in (slope, -slope):
+        ax.plot(x_asym, cy + s * (x_asym - cx), color=get_apex_color("text_dim"),
+                linestyle="--", linewidth=1.0, alpha=0.5, zorder=1)
+
+    # 实轴标注
+    if vertical:
+        ax.plot([cx, cx], [cy, cy + a], color="#f39c12",
+                linestyle="-", linewidth=1.2, alpha=0.6, zorder=2)
+        _annotate_label(ax, (cx, cy + a / 2), f"a={a}", color="#f39c12")
+    else:
+        ax.plot([cx, cx + a], [cy, cy], color="#f39c12",
+                linestyle="-", linewidth=1.2, alpha=0.6, zorder=2)
+        _annotate_label(ax, (cx + a / 2, cy - 0.3), f"a={a}", color="#f39c12")
+
+    # 焦点
+    c = float(np.sqrt(a**2 + b**2))
+    foci = [(cx, cy + c), (cx, cy - c)] if vertical else [(cx + c, cy), (cx - c, cy)]
+    for f in foci:
+        ax.scatter([f[0]], [f[1]], color=get_apex_color("highlight"),
+                  s=80, zorder=10, edgecolors="white" if dark else "black",
+                  linewidth=1.2)
+        _annotate_label(ax, f, f"F(±{c:.2f})", color=get_apex_color("label"))
+
+    half_u = max(a * 3, 8)
+    half_v = max(b * 3, 8)
+    half_x, half_y = (half_v, half_u) if vertical else (half_u, half_v)
+    ax.set_xlim(cx - half_x, cx + half_x)
+    ax.set_ylim(cy - half_y, cy + half_y)
+    fig.tight_layout()
+    return PlotResult(
+        fig, [], ax.get_title(),
+        {"foci": foci, "a": a, "b": b, "c": c,
+         "center": (cx, cy), "orientation": "vertical" if vertical else "horizontal"},
+    )

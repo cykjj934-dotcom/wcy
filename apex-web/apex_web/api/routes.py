@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 
 # 所有路由挂在 /api 前缀下
 api_router = APIRouter(prefix="/api")
@@ -18,7 +18,6 @@ api_router = APIRouter(prefix="/api")
 # dashboard_router    — 学习数据概览（SQL 聚合统计）
 # metrics_router      — 实时指标（FSRS 队列深度、连胜天数等）
 # report_router       — 报告导出（历史成绩曲线、模块掌握度）
-# achievements_router — 成就系统（规则引擎，无需 AI）
 # mistakes_router     — 错题本（规则匹配过滤）
 # knowledge_graph_router — 知识图谱（networkx 拓扑计算）
 # steps_graph_router — 步骤图谱（步骤关系可视化）
@@ -48,32 +47,43 @@ from .practice import router as practice_router  # noqa: E402
 from .report import router as report_router  # noqa: E402
 from .review import router as review_router  # noqa: E402
 from .settings import router as settings_router  # noqa: E402
+from .courses import router as courses_router  # noqa: E402
 from .steps_graph import router as steps_graph_router  # noqa: E402
 from .knowledge_graph import router as knowledge_graph_router  # noqa: E402
 from .metrics import router as metrics_router  # noqa: E402
-from .achievements import router as achievements_router  # noqa: E402
 from .speed_drill import router as speed_drill_router  # noqa: E402
 from .exam import router as exam_router  # noqa: E402
 from .question_family import router as question_family_router  # noqa: E402
-from .courses import router as courses_router  # noqa: E402
+from .teacher import router as teacher_router  # noqa: E402
 from .auth import router as auth_router  # noqa: E402
+from .admin import router as admin_router  # noqa: E402
+from .branding import router as branding_router  # noqa: E402
 
-api_router.include_router(cockpit_router)
-api_router.include_router(dashboard_router)
-api_router.include_router(mistakes_router)
-api_router.include_router(practice_router)
-api_router.include_router(report_router)
-api_router.include_router(review_router)
-api_router.include_router(settings_router)
-api_router.include_router(steps_graph_router)
-api_router.include_router(knowledge_graph_router)
-api_router.include_router(metrics_router)
-api_router.include_router(achievements_router)
-api_router.include_router(speed_drill_router)
-api_router.include_router(exam_router)
-api_router.include_router(question_family_router)
-api_router.include_router(courses_router)
+# 纵深防御：除 auth（登录/注册本身）与 branding（登录页需要）外，所有业务
+# router 挂载时显式声明 require_login 依赖。AuthMiddleware 仍是第一道闸，
+# 但即使中间件顺序/注册出错，涉及学生隐私的端点也各自拒绝匿名访问。
+from .auth import require_login  # noqa: E402
+
+_authed = [Depends(require_login)]
+
+api_router.include_router(cockpit_router, dependencies=_authed)
+api_router.include_router(dashboard_router, dependencies=_authed)
+api_router.include_router(mistakes_router, dependencies=_authed)
+api_router.include_router(practice_router, dependencies=_authed)
+api_router.include_router(report_router, dependencies=_authed)
+api_router.include_router(review_router, dependencies=_authed)
+api_router.include_router(settings_router, dependencies=_authed)
+api_router.include_router(steps_graph_router, dependencies=_authed)
+api_router.include_router(knowledge_graph_router, dependencies=_authed)
+api_router.include_router(metrics_router, dependencies=_authed)
+api_router.include_router(speed_drill_router, dependencies=_authed)
+api_router.include_router(exam_router, dependencies=_authed)
+api_router.include_router(question_family_router, dependencies=_authed)
+api_router.include_router(courses_router, dependencies=_authed)
 api_router.include_router(auth_router)
+api_router.include_router(admin_router, dependencies=_authed)
+api_router.include_router(branding_router)  # GET 公开（登录页品牌）；PUT 内部 require_admin
+api_router.include_router(teacher_router, dependencies=_authed)
 
 # Backward compat
 router = api_router

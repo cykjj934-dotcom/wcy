@@ -20,14 +20,14 @@ async function coursesShowList() {
   try {
     data = await api('/courses/');
   } catch (e) {
-    root.innerHTML = `<div class="card" style="padding:2rem;text-align:center;color:var(--error)">⚠️ 加载失败：${esc(e.message)}</div>`;
+    root.innerHTML = `<div class="card" style="padding:2rem;text-align:center;color:var(--error)">加载失败：${esc(e.message)}</div>`;
     return;
   }
   if (S.page !== 'courses' || !$('courses-root')) return;
   const list = data.courses || [];
   root.innerHTML = html`
     ${isAdmin() ? html`<div class="card card-enter" style="padding:1.25rem;margin-bottom:1rem">
-      <div class="section-title">➕ 新建课程</div>
+      <div class="section-title">新建课程</div>
       <p style="font-size:.72rem;color:var(--text-muted);margin-bottom:.75rem">建一门课，再往里面上传每一节的视频，每节课还能挂上你选的课后练习题。</p>
       <div class="flex gap-2 flex-wrap">
         <input id="course-new-title" type="text" placeholder="课程名称，例：导数压轴专题" style="flex:2;min-width:200px">
@@ -47,8 +47,8 @@ async function coursesShowList() {
           <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:.75rem">
             <div style="flex:1;min-width:0">
               <div class="flex items-center gap-2 mb-1">
-                <span style="font-size:1rem;font-weight:700">📺 ${esc(c.title)}</span>
-                ${c.category ? html`<span class="tag" style="background:rgba(139,92,246,.12);color:var(--violet)">${esc(c.category)}</span>` : ''}
+                <span style="font-size:1rem;font-weight:700">${esc(c.title)}</span>
+                ${c.category ? html`<span class="tag" style="background:rgba(157,140,255,.12);color:var(--violet)">${esc(c.category)}</span>` : ''}
               </div>
               <div style="font-size:.72rem;color:var(--text-muted)">${total} 节课 · 已学完 ${done} 节${c.description ? ' · ' + esc(c.description) : ''}</div>
               <div style="height:5px;background:var(--surface-rise);border-radius:3px;overflow:hidden;margin-top:.6rem;max-width:320px">
@@ -60,7 +60,6 @@ async function coursesShowList() {
         </div>`;
       }).join('') : html`
         <div class="empty-state card" style="padding:3rem;text-align:center">
-          <div style="font-size:2.5rem;margin-bottom:.75rem">📺</div>
           <div style="font-weight:600;margin-bottom:.4rem">还没有课程</div>
           <div style="font-size:.78rem;color:var(--text-muted);line-height:1.7">${isAdmin() ? '在上方创建第一门课，然后把你的讲课视频传进去。<br>每节课可以配上课后练习题，看完就练，学练一体。' : '老师还没有上传课程，先去「练习」刷题吧'}</div>
         </div>`}
@@ -73,7 +72,7 @@ async function createCourse() {
   const category = $('course-new-category').value;
   try {
     const res = await api('/courses/', { method: 'POST', body: JSON.stringify({ title, category }) });
-    showToast('✅ 课程已创建，现在上传第一节课吧');
+    showToast('课程已创建，现在上传第一节课吧');
     openCourseDetail(res.id);
   } catch (e) { showToast('创建失败：' + e.message, 'error'); }
 }
@@ -88,7 +87,7 @@ async function openCourseDetail(courseId) {
   try {
     c = await api(`/courses/${courseId}`);
   } catch (e) {
-    root.innerHTML = `<div class="card" style="padding:2rem;text-align:center;color:var(--error)">⚠️ ${esc(e.message)} <div class="mt-2"><button class="btn btn-ghost btn-sm" onclick="coursesShowList()">← 返回课程列表</button></div></div>`;
+    root.innerHTML = `<div class="card" style="padding:2rem;text-align:center;color:var(--error)">${esc(e.message)} <div class="mt-2"><button class="btn btn-ghost btn-sm" onclick="coursesShowList()">← 返回课程列表</button></div></div>`;
     return;
   }
   if (S.page !== 'courses' || !$('courses-root')) return;
@@ -97,18 +96,18 @@ async function openCourseDetail(courseId) {
   root.innerHTML = html`
     <div class="flex items-center gap-2 mb-3" style="flex-wrap:wrap">
       <button class="btn btn-ghost btn-sm" onclick="coursesShowList()">← 课程列表</button>
-      <span style="font-size:1.05rem;font-weight:700">📺 ${esc(c.title)}</span>
-      ${c.category ? html`<span class="tag" style="background:rgba(139,92,246,.12);color:var(--violet)">${esc(c.category)}</span>` : ''}
-      ${isAdmin() ? html`<button class="btn btn-ghost btn-sm" onclick="renameCourse(${c.id})" title="重命名">✏️</button>
-      <button class="btn btn-ghost btn-sm" style="color:var(--error);margin-left:auto" onclick="deleteCourse(${c.id})">🗑 删除课程</button>` : ''}
+      <span style="font-size:1.05rem;font-weight:700">${esc(c.title)}</span>
+      ${c.category ? html`<span class="tag" style="background:rgba(157,140,255,.12);color:var(--violet)">${esc(c.category)}</span>` : ''}
+      ${isAdmin() ? html`<button class="btn btn-ghost btn-sm" onclick="renameCourse(${c.id})">重命名</button>
+      <button class="btn btn-ghost btn-sm" style="color:var(--error);margin-left:auto" onclick="deleteCourse(${c.id})">删除课程</button>` : ''}
     </div>
 
     ${isAdmin() ? html`<div class="card card-enter" style="padding:1.25rem;margin-bottom:1rem">
-      <div class="section-title">⬆️ 上传新课时</div>
+      <div class="section-title">上传新课时</div>
       <div class="flex gap-2 flex-wrap" style="align-items:center">
         <input id="lesson-new-title" type="text" placeholder="本节课标题，例：第1讲 导数的定义" style="flex:2;min-width:200px">
         <input id="lesson-file" type="file" accept=".mp4,.m4v,.webm,.mov,video/mp4,video/webm,video/quicktime" style="flex:1;min-width:180px;font-size:.75rem">
-        <button class="btn btn-primary" id="lesson-upload-btn" onclick="uploadLesson(${c.id})">📤 上传</button>
+        <button class="btn btn-primary" id="lesson-upload-btn" onclick="uploadLesson(${c.id})">上传</button>
       </div>
       <div id="upload-progress" class="hidden" style="margin-top:.75rem">
         <div style="display:flex;justify-content:space-between;font-size:.72rem;color:var(--text-muted);margin-bottom:.3rem"><span>上传中，别关页面…</span><span id="upload-pct">0%</span></div>
@@ -121,7 +120,7 @@ async function openCourseDetail(courseId) {
       ${(c.lessons || []).length ? c.lessons.map((l, i) => html`
         <div class="card card-enter" style="padding:1rem;margin-bottom:.6rem">
           <div style="display:flex;align-items:center;gap:.75rem;flex-wrap:wrap">
-            <span style="font-size:.72rem;font-weight:700;color:var(--text-muted);width:34px;text-align:center;flex-shrink:0">${l.completed ? '✅' : String(i + 1).padStart(2, '0')}</span>
+            <span style="font-size:.72rem;font-weight:700;color:var(--text-muted);width:34px;text-align:center;flex-shrink:0">${l.completed ? '' : String(i + 1).padStart(2, '0')}</span>
             <div style="flex:1;min-width:180px">
               <div style="font-weight:600;font-size:.88rem">${esc(l.title)}</div>
               <div style="font-size:.68rem;color:var(--text-muted);margin-top:.2rem">
@@ -129,15 +128,14 @@ async function openCourseDetail(courseId) {
               </div>
             </div>
             <div class="flex gap-1" style="flex-shrink:0">
-              <button class="btn btn-primary btn-sm" onclick="openLessonPlayer(${c.id},${l.id})">▶️ ${l.position_seconds > 5 && !l.completed ? '继续看' : '上课'}</button>
-              ${isAdmin() ? html`<button class="btn btn-ghost btn-sm" onclick="openQuestionPicker(${l.id})" title="配置课后练习">📝 选题</button>
-              <button class="btn btn-ghost btn-sm" onclick="renameLesson(${l.id})" title="重命名">✏️</button>
-              <button class="btn btn-ghost btn-sm" style="color:var(--error)" onclick="deleteLesson(${l.id},${c.id})" title="删除">🗑</button>` : ''}
+              <button class="btn btn-primary btn-sm" onclick="openLessonPlayer(${c.id},${l.id})">▶${l.position_seconds > 5 && !l.completed ? '继续看' : '上课'}</button>
+              ${isAdmin() ? html`<button class="btn btn-ghost btn-sm" onclick="openQuestionPicker(${l.id})" title="配置课后练习">选题</button>
+              <button class="btn btn-ghost btn-sm" onclick="renameLesson(${l.id})">重命名</button>
+              <button class="btn btn-ghost btn-sm" style="color:var(--error)" onclick="deleteLesson(${l.id},${c.id})" title="删除"></button>` : ''}
             </div>
           </div>
         </div>`).join('') : html`
         <div class="empty-state card" style="padding:2.5rem;text-align:center">
-          <div style="font-size:2rem;margin-bottom:.5rem">🎬</div>
           <div style="font-size:.82rem;color:var(--text-muted);line-height:1.7">这门课还没有课时。<br>在上方选择视频文件并上传，第一节课马上就有了。</div>
         </div>`}
     </div>`;
@@ -145,10 +143,10 @@ async function openCourseDetail(courseId) {
 
 async function renameCourse(courseId) {
   const cur = S._course ? S._course.title : '';
-  const title = prompt('课程名称：', cur);
-  if (title == null || !title.trim() || title.trim() === cur) return;
+  const res = await promptDialog({ title: '重命名课程', confirmText: '保存', fields: [{ id: 'title', label: '课程名称', value: cur }] });
+  if (!res || !res.title || !res.title.trim() || res.title.trim() === cur) return;
   try {
-    await api(`/courses/${courseId}`, { method: 'PATCH', body: JSON.stringify({ title: title.trim() }) });
+    await api(`/courses/${courseId}`, { method: 'PATCH', body: JSON.stringify({ title: res.title.trim() }) });
     openCourseDetail(courseId);
   } catch (e) { showToast('改名失败：' + e.message, 'error'); }
 }
@@ -181,20 +179,21 @@ async function uploadLesson(courseId) {
       if (bar) bar.style.width = pct + '%';
       if (t) t.textContent = pct + '%';
     });
-    showToast('✅ 上传成功');
+    showToast('上传成功');
     openCourseDetail(courseId);
   } catch (e) {
     showToast('上传失败：' + e.message, 'error');
-    btn.disabled = false; btn.textContent = '📤 上传';
+    btn.disabled = false; btn.textContent = '上传';
     $('upload-progress').classList.add('hidden');
   }
 }
 
 async function renameLesson(lessonId) {
-  const title = prompt('课时标题：');
-  if (title == null || !title.trim()) return;
+  const cur = (S._course && S._course.lessons || []).find(l => l.id === lessonId);
+  const res = await promptDialog({ title: '重命名课时', confirmText: '保存', fields: [{ id: 'title', label: '课时标题', value: cur ? cur.title : '' }] });
+  if (!res || !res.title || !res.title.trim()) return;
   try {
-    await api(`/courses/lessons/${lessonId}`, { method: 'PATCH', body: JSON.stringify({ title: title.trim() }) });
+    await api(`/courses/lessons/${lessonId}`, { method: 'PATCH', body: JSON.stringify({ title: res.title.trim() }) });
     if (S._course) openCourseDetail(S._course.id);
   } catch (e) { showToast('改名失败：' + e.message, 'error'); }
 }
@@ -230,7 +229,7 @@ async function openLessonPlayer(courseId, lessonId) {
   try {
     c = await api(`/courses/${courseId}`);
   } catch (e) {
-    root.innerHTML = `<div class="card" style="padding:2rem;text-align:center;color:var(--error)">⚠️ ${esc(e.message)}</div>`;
+    root.innerHTML = `<div class="card" style="padding:2rem;text-align:center;color:var(--error)">${esc(e.message)}</div>`;
     return;
   }
   if (S.page !== 'courses' || !$('courses-root')) return;
@@ -246,7 +245,7 @@ async function openLessonPlayer(courseId, lessonId) {
     <div class="flex items-center gap-2 mb-3" style="flex-wrap:wrap">
       <button class="btn btn-ghost btn-sm" onclick="openCourseDetail(${courseId})">← ${esc(clipMath(c.title, 16))}</button>
       <span style="font-size:1rem;font-weight:700">${esc(lesson.title)}</span>
-      ${lesson.completed ? '<span class="tag" style="background:rgba(16,185,129,.12);color:var(--emerald)">已学完</span>' : ''}
+      ${lesson.completed ? '<span class="tag" style="background:rgba(69,179,132,.12);color:var(--emerald)">已学完</span>' : ''}
     </div>
     <div class="card card-enter" style="padding:0;overflow:hidden;background:#000">
       <video id="lesson-video" controls playsinline preload="metadata"
@@ -254,8 +253,8 @@ async function openLessonPlayer(courseId, lessonId) {
         src="/api/courses/lessons/${lessonId}/video"></video>
     </div>
     <div class="flex gap-2 mt-2" style="align-items:center;flex-wrap:wrap">
-      <button class="btn btn-ghost btn-sm" onclick="videoSeek(-10)" title="快退 10 秒（←）">⏪ 10s</button>
-      <button class="btn btn-ghost btn-sm" onclick="videoSeek(10)" title="快进 10 秒（→）">10s ⏩</button>
+      <button class="btn btn-ghost btn-sm" onclick="videoSeek(-10)" title="快退 10 秒（←）">10s</button>
+      <button class="btn btn-ghost btn-sm" onclick="videoSeek(10)" title="快进 10 秒（→）">10s </button>
       <span style="font-size:.65rem;color:var(--text-muted);margin-left:.25rem">倍速</span>
       <div class="flex gap-1" id="rate-btns">
         ${RATES.map(r => `<button class="btn btn-ghost btn-sm rate-btn" data-rate="${r}" style="padding:.25rem .5rem;font-size:.68rem${r === savedRate ? ';background:var(--blue);color:#fff' : ''}" onclick="setVideoRate(${r})">${r}x</button>`).join('')}
@@ -269,22 +268,22 @@ async function openLessonPlayer(courseId, lessonId) {
 
     <div class="card card-enter mt-4" style="padding:1.25rem" id="lesson-notes-card">
       <div class="flex items-center justify-between" style="flex-wrap:wrap;gap:.5rem">
-        <div class="section-title" style="margin:0">📒 本堂课笔记</div>
-        <label class="btn btn-ghost btn-sm admin-only" style="cursor:pointer;${isAdmin() ? '' : 'display:none'}">⬆️ 上传笔记<input type="file" accept=".png,.jpg,.jpeg,.webp,.gif,.pdf" style="display:none" onchange="uploadLessonNote(${lessonId}, this)"></label>
+        <div class="section-title" style="margin:0">本堂课笔记</div>
+        <label class="btn btn-ghost btn-sm admin-only" style="cursor:pointer;${isAdmin() ? '' : 'display:none'}">上传笔记<input type="file" accept=".png,.jpg,.jpeg,.webp,.gif,.pdf" style="display:none" onchange="uploadLessonNote(${lessonId}, this)"></label>
       </div>
       <div id="lesson-notes-body" class="mt-3"><div class="skeleton skeleton-block" style="height:30px"></div></div>
     </div>
 
     <div class="card card-enter mt-4" style="padding:1.25rem" id="lesson-quiz-card">
       <div class="flex items-center justify-between" style="flex-wrap:wrap;gap:.5rem">
-        <div class="section-title" style="margin:0">📝 课后练习</div>
-        <button class="btn btn-ghost btn-sm admin-only" style="${isAdmin() ? '' : 'display:none'}" onclick="openQuestionPicker(${lessonId})">⚙️ 配置题目</button>
+        <div class="section-title" style="margin:0">课后练习</div>
+        <button class="btn btn-ghost btn-sm admin-only" style="${isAdmin() ? '' : 'display:none'}" onclick="openQuestionPicker(${lessonId})">配置题目</button>
       </div>
       <div id="lesson-quiz-body" class="mt-3"><div class="skeleton skeleton-block" style="height:40px"></div></div>
     </div>
 
     <div class="card card-enter mt-4" style="padding:1.25rem" id="lesson-comments-card">
-      <div class="section-title" style="margin-bottom:.75rem">💬 留言区</div>
+      <div class="section-title" style="margin-bottom:.75rem">留言区</div>
       <div class="flex gap-2">
         <input id="comment-input" type="text" maxlength="500" placeholder="说点什么…（对课程的疑问、笔记补充都可以）" style="flex:1" onkeydown="if(event.key==='Enter')postComment(${lessonId})">
         <button class="btn btn-primary btn-sm" onclick="postComment(${lessonId})">发送</button>
@@ -299,7 +298,7 @@ async function openLessonPlayer(courseId, lessonId) {
     video.addEventListener('loadedmetadata', () => {
       if (video.duration && lesson.position_seconds < video.duration - 3) {
         video.currentTime = lesson.position_seconds;
-        showToast(`⏯ 已从上次位置继续（${Math.floor(lesson.position_seconds / 60)}:${String(Math.floor(lesson.position_seconds % 60)).padStart(2, '0')}）`);
+        showToast(`已从上次位置继续（${Math.floor(lesson.position_seconds / 60)}:${String(Math.floor(lesson.position_seconds % 60)).padStart(2, '0')}）`);
       }
     }, { once: true });
   }
@@ -313,7 +312,7 @@ async function openLessonPlayer(courseId, lessonId) {
   clearInterval(_progressTimer);
   _progressTimer = setInterval(() => { if (!video.paused && !video.ended && document.contains(video)) report(); }, 10000);
   video.addEventListener('pause', () => report());
-  video.addEventListener('ended', () => { report(true); showToast('🎉 本节课看完啦，来做几道课后题巩固一下'); });
+  video.addEventListener('ended', () => { report(true); showToast('本节课看完啦，来做几道课后题巩固一下'); });
 
   loadLessonQuiz(lessonId);
   loadLessonNotes(lessonId);
@@ -367,7 +366,7 @@ async function loadLessonNotes(lessonId) {
   }
   body.innerHTML = notes.map(n => n.is_pdf ? html`
     <div class="flex items-center gap-2" style="padding:.5rem 0;border-bottom:1px solid var(--border)">
-      <span style="font-size:1.2rem">📄</span>
+      <span style="font-size:1.2rem"></span>
       <a href="/api/courses/notes/${n.id}/file" target="_blank" style="flex:1;font-size:.8rem;color:var(--blue);text-decoration:none">${esc(n.orig_name || '课堂笔记.pdf')}</a>
       <span style="font-size:.65rem;color:var(--text-muted)">${Math.max(1, Math.round(n.size / 1024))}KB</span>
       ${isAdmin() ? html`<button class="btn btn-ghost btn-sm" style="color:var(--error)" onclick="deleteLessonNote(${n.id},${lessonId})">删除</button>` : ''}
@@ -390,7 +389,7 @@ async function uploadLessonNote(lessonId, input) {
   showToast('笔记上传中…');
   try {
     await apiUpload(`/courses/lessons/${lessonId}/notes`, fd, () => {});
-    showToast('✅ 笔记已上传');
+    showToast('笔记已上传');
     loadLessonNotes(lessonId);
   } catch (e) { showToast('上传失败：' + e.message, 'error'); }
   input.value = '';
@@ -425,7 +424,7 @@ async function loadComments(lessonId) {
   } catch (e) { list.innerHTML = '<span class="text-dim" style="font-size:.72rem">留言加载失败</span>'; return; }
   if (!$('comments-list')) return;
   if (!comments.length) {
-    list.innerHTML = '<div style="font-size:.75rem;color:var(--text-muted);text-align:center;padding:.75rem 0">还没有留言，来抢沙发 💺</div>';
+    list.innerHTML = '<div style="font-size:.75rem;color:var(--text-muted);text-align:center;padding:.75rem 0">还没有留言，来抢沙发 </div>';
     return;
   }
   const myId = S.user ? S.user.id : -1;
@@ -476,14 +475,14 @@ async function loadLessonQuiz(lessonId) {
   if (!$('lesson-quiz-body')) return;
   S._quizQuestions = qs;
   if (!qs.length) {
-    body.innerHTML = `<div style="font-size:.78rem;color:var(--text-muted);line-height:1.7">${isAdmin() ? '这节课还没配课后题。点右上角「⚙️ 配置题目」，从题库里挑几道和本节内容相关的题，看完课马上练。' : '老师还没给这节课配课后题'}</div>`;
+    body.innerHTML = `<div style="font-size:.78rem;color:var(--text-muted);line-height:1.7">${isAdmin() ? '这节课还没配课后题。点右上角「配置题目」，从题库里挑几道和本节内容相关的题，看完课马上练。' : '老师还没给这节课配课后题'}</div>`;
     return;
   }
   body.innerHTML = html`
     <div style="font-size:.75rem;color:var(--text-muted);margin-bottom:.6rem">共 ${qs.length} 道题，做完自动记入错题本和复习计划</div>
     ${qs.slice(0, 3).map((q, i) => html`<div style="font-size:.78rem;color:var(--text-dim);padding:.4rem 0;border-bottom:1px solid var(--border)">${i + 1}. ${esc(clipMath(q.content, 60))}…</div>`).join('')}
     ${qs.length > 3 ? `<div style="font-size:.7rem;color:var(--text-muted);padding:.4rem 0">… 还有 ${qs.length - 3} 道</div>` : ''}
-    <button class="btn btn-primary mt-3" onclick="startLessonQuiz(${lessonId})">🚀 开始课后练习</button>`;
+    <button class="btn btn-primary mt-3" onclick="startLessonQuiz(${lessonId})">开始课后练习</button>`;
   setTimeout(() => renderMath(body), 80);
 }
 
@@ -502,16 +501,16 @@ function renderQuizQuestion() {
     `<span style="width:8px;height:8px;border-radius:50%;display:inline-block;margin-right:4px;background:${i < quiz.idx ? 'var(--emerald)' : i === quiz.idx ? 'var(--blue)' : 'var(--border)'}"></span>`).join('');
   card.innerHTML = html`
     <div class="flex items-center justify-between" style="flex-wrap:wrap;gap:.5rem">
-      <div class="section-title" style="margin:0">📝 课后练习 · 第 ${quiz.idx + 1} / ${quiz.total} 题</div>
+      <div class="section-title" style="margin:0">课后练习 · 第 ${quiz.idx + 1} / ${quiz.total} 题</div>
       <div>${dots}</div>
     </div>
     <div class="mt-3" style="font-size:.92rem;line-height:1.85" id="quiz-q-content">
       <div class="flex items-center gap-2 mb-2">
-        <span class="tag" style="background:rgba(59,130,246,.1);color:var(--blue)">${esc(q.category || '')}</span>
+        <span class="tag" style="background:rgba(91,141,239,.1);color:var(--blue)">${esc(q.category || '')}</span>
         <span style="color:var(--amber);font-size:.72rem">${q.difficulty_stars || ''}</span>
       </div>
-      ${q.has_figure ? html`<div style="margin-bottom:.75rem;text-align:center"><img src="/api/questions/${q.id}/figure" style="max-width:100%;max-height:240px;border-radius:8px;border:1px solid var(--border)"></div>` : ''}
-      ${q.content}
+      ${figureBlock(q, { placeholder: false })}
+      ${esc(q.content)}
     </div>
     <textarea id="quiz-answer" data-math-kb="quiz-answer" rows="3" class="mt-3" placeholder="写下你的答案…（支持 LaTeX，如 $x^2$）"></textarea>
     <div class="flex gap-2 mt-2" style="flex-wrap:wrap">
@@ -549,12 +548,12 @@ async function submitQuizAnswer() {
   const ok = fb.correct === true;
   if (ok) { quiz.correct += 1; quiz.xp += fb.xp || 0; }
   el.classList.remove('hidden');
-  el.style.cssText = `padding:1rem;border-radius:var(--radius-sm);border:1px solid ${ok ? 'rgba(16,185,129,.3)' : 'rgba(239,68,68,.3)'};background:${ok ? 'rgba(16,185,129,.05)' : 'rgba(239,68,68,.05)'}`;
+  el.style.cssText = `padding:1rem;border-radius:var(--radius-sm);border:1px solid ${ok ? 'rgba(69,179,132,.3)' : 'rgba(224,112,112,.3)'};background:${ok ? 'rgba(69,179,132,.05)' : 'rgba(224,112,112,.05)'}`;
   el.innerHTML = html`
-    <div style="font-weight:700;color:${ok ? 'var(--emerald)' : 'var(--rose)'};margin-bottom:.4rem">${ok ? `✨ 回答正确${fb.xp ? ` +${fb.xp} XP` : ''}` : '💡 回答有误'}</div>
+    <div style="font-weight:700;color:${ok ? 'var(--emerald)' : 'var(--rose)'};margin-bottom:.4rem">${ok ? `回答正确${fb.xp ? ` +${fb.xp} XP` : ''}` : '回答有误'}</div>
     ${fb.verdict ? `<div style="font-size:.78rem;color:var(--text-dim);margin-bottom:.3rem">${esc(fb.verdict)}</div>` : ''}
     <div style="font-size:.78rem;color:var(--text-muted)">参考答案：${esc(fb.standard_answer || '')}</div>
-    <button class="btn btn-primary btn-sm mt-3" onclick="nextQuizQuestion()">${quiz.idx + 1 < quiz.total ? '下一题 →' : '查看成绩 🏁'}</button>`;
+    <button class="btn btn-primary btn-sm mt-3" onclick="nextQuizQuestion()">${quiz.idx + 1 < quiz.total ? '下一题 →' : '查看成绩 '}</button>`;
   setTimeout(() => renderMath(el), 80);
 }
 
@@ -570,12 +569,12 @@ function nextQuizQuestion() {
   const rate = quiz.total ? Math.round(quiz.correct / quiz.total * 100) : 0;
   card.innerHTML = html`
     <div style="text-align:center;padding:1.5rem 0">
-      <div style="font-size:2.5rem;margin-bottom:.5rem">${rate >= 80 ? '🎉' : rate >= 50 ? '💪' : '📚'}</div>
+      <div style="font-size:2.5rem;margin-bottom:.5rem">${rate >= 80 ? '' : rate >= 50 ? '' : ''}</div>
       <div style="font-size:1.2rem;font-weight:700;margin-bottom:.4rem">课后练习完成</div>
       <div style="font-size:.85rem;color:var(--text-dim)">答对 ${quiz.correct} / ${quiz.total} 题（${rate}%）${quiz.xp ? ` · 获得 ${quiz.xp} XP` : ''}</div>
       <div style="font-size:.72rem;color:var(--text-muted);margin-top:.5rem">${rate >= 80 ? '掌握得很好，这节课可以过了' : '答错的题已自动进入错题本和复习计划，别忘了回头清'}</div>
       <div class="flex gap-2 mt-4" style="justify-content:center;flex-wrap:wrap">
-        <button class="btn btn-primary btn-sm" onclick="startLessonQuiz(${quiz.lessonId})">🔁 再练一遍</button>
+        <button class="btn btn-primary btn-sm" onclick="startLessonQuiz(${quiz.lessonId})">再练一遍</button>
         <button class="btn btn-ghost btn-sm" onclick="openLessonPlayer(${S._course.id},${quiz.lessonId})">回到本节课</button>
         ${rate < 100 ? `<button class="btn btn-ghost btn-sm" onclick="nav('mistakes')">去错题本 →</button>` : ''}
       </div>
@@ -606,8 +605,8 @@ async function openQuestionPicker(lessonId) {
   overlay.innerHTML = html`
     <div class="card" style="width:100%;max-width:640px;max-height:85vh;display:flex;flex-direction:column;padding:0;overflow:hidden">
       <div style="padding:.9rem 1.1rem;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between">
-        <span style="font-weight:700;font-size:.9rem">📝 挑选课后练习题</span>
-        <button class="btn btn-ghost btn-sm" onclick="closeQuestionPicker()">✕</button>
+        <span style="font-weight:700;font-size:.9rem">挑选课后练习题</span>
+        <button class="btn btn-ghost btn-sm" onclick="closeQuestionPicker()"></button>
       </div>
       <div style="padding:.75rem 1.1rem;border-bottom:1px solid var(--border);display:flex;gap:.5rem;flex-wrap:wrap">
         <input id="qpicker-kw" type="text" placeholder="搜索题目关键词…" style="flex:2;min-width:160px" onkeydown="if(event.key==='Enter')qpickerSearch()">
@@ -622,7 +621,7 @@ async function openQuestionPicker(lessonId) {
         <span id="qpicker-count" style="font-size:.75rem;color:var(--text-muted)">已选 ${S._picker.selected.size} 题</span>
         <div class="flex gap-2">
           <button class="btn btn-ghost btn-sm" onclick="closeQuestionPicker()">取消</button>
-          <button class="btn btn-primary btn-sm" onclick="saveQuestionPicker()">💾 保存</button>
+          <button class="btn btn-primary btn-sm" onclick="saveQuestionPicker()">保存</button>
         </div>
       </div>
     </div>`;
@@ -683,7 +682,7 @@ async function saveQuestionPicker() {
       method: 'PUT',
       body: JSON.stringify({ question_ids: [...selected] }),
     });
-    showToast(`✅ 已为本节课配置 ${res.count} 道课后题`);
+    showToast(`已为本节课配置 ${res.count} 道课后题`);
     closeQuestionPicker();
     // 刷新当前视图（详情页或播放器页的课后题区）
     if ($('lesson-quiz-body')) loadLessonQuiz(lessonId);

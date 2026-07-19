@@ -1,7 +1,7 @@
 """后台批处理任务（jobs）CRUD。
 
 注意：这里的 jobs 表面向「批处理记录」（导入/分析/生成的进度与结果文件），
-与 apex-jobqueue 的低层执行队列（job_queue 表）是两个不同的关注点。
+与后台异步执行队列是两个不同的关注点。
 """
 
 from __future__ import annotations

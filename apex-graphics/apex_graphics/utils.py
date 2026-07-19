@@ -41,29 +41,28 @@ def sample(
     *,
     detect_asymptotes: bool = False,
 ) -> tuple[np.ndarray, np.ndarray, list[float]]:
-    """在区间上数值采样，自动断开 NaN 缺口。
+    """在区间上数值采样，并在垂直渐近线处物理断开曲线。
 
-    通过插入额外采样点靠近间断点来更精确地断开曲线。
+    v7.1 重写。旧实现只在 NaN 处断线，存在三重缺陷：
+      1. 1/x、tan(x) 等极点在浮点采样下**值大而有限**（采样点踩不到奇点），
+         零个 NaN → matplotlib 画出贯穿渐近线的伪竖线，且 y 自动缩放被
+         ±10³ 量级的值撑爆，曲线糊成贴轴直线；
+      2. 把"定义域边界"当渐近线：sqrt(1-x²)（半圆）在 x≈1 被标注一条
+         数学上不存在的垂直虚线；
+      3. 渐近线位置取 NaN 网格中心，偏差半个步长。
 
-    Args:
-        expr: 表达式。
-        sym: 自变量。
-        x_min, x_max: 区间。
-        n: 采样点数（默认 800 保证平滑）。
-        detect_asymptotes: 是否尝试检测并返回垂直渐近线位置。
+    现算法：解析极点（分母零点 ∪ tan/cot/sec/csc 奇点）+ 数值突变检出
+    （相邻点符号翻转且幅值爆炸）→ 在极点处插入 NaN 断点；再按稳健分位数
+    截断爆炸值，保住 y 视野。定义域边界不再产生任何"渐近线"。
 
     Returns:
-        ``(xs, ys, asymptote_xs)`` — xs 和 ys 为 numpy 数组，
-        asymptote_xs 为垂直渐近线 x 值列表。
+        ``(xs, ys, asymptote_xs)`` — asymptote_xs 为区间内真实垂直渐近线。
     """
-    # 基础均匀采样
     xs = np.linspace(x_min, x_max, n)
     try:
         func = sp.lambdify(sym, expr, modules=["numpy"])
     except Exception as exc:
         raise PlotError(f"表达式无法数值化：{exc}") from exc
-
-    asymptote_xs: list[float] = []
 
     with np.errstate(all="ignore"):
         try:
@@ -74,45 +73,82 @@ def sample(
         except Exception:
             ys = np.array([_safe_point(func, x) for x in xs])
 
-    # 标记非有限值为 NaN
-    finite_mask = np.isfinite(ys)
-    ys = np.where(finite_mask, ys, np.nan)
+    ys = np.where(np.isfinite(ys), ys, np.nan)
 
+    poles: list[float] = []
     if detect_asymptotes:
-        # 在 NaN 区域周围插入额外采样点以精确定位渐近线
-        nan_starts = np.where(np.diff(np.isnan(ys).astype(int)) == 1)[0]
-        nan_ends = np.where(np.diff(np.isnan(ys).astype(int)) == -1)[0]
+        # 1) 解析检出：分母零点 ∪ 三角奇点（精确位置，不吃采样步长偏差）
+        poles.extend(_analytic_poles(expr, sym, x_min, x_max))
 
-        insertions: list[tuple[float, int]] = []  # (x_value, insert_after_idx)
-        for start_idx in nan_starts:
-            if start_idx > 0 and start_idx + 1 < len(xs):
-                # 在 NaN 边界周围密集采样
-                gap_lo = xs[start_idx]
-                gap_hi = xs[min(start_idx + 2, len(xs) - 1)]
-                gap_center = (gap_lo + gap_hi) / 2
-                asymptote_xs.append(round(gap_center, 6))
-                # 插入细化采样点
-                for scale in [0.99, 0.999, 0.9999]:
-                    insertions.append((gap_lo + scale * (gap_center - gap_lo), start_idx))
-                    if gap_hi < gap_center:
-                        break
+        # 2) 数值检出：相邻采样点符号翻转 + 双侧幅值爆炸 → 极点在二者之间
+        #    （兜底解析解不出的情形；纯定义域边界不满足"双侧都爆炸"，不误报）
+        fin = np.isfinite(ys)
+        if fin.any():
+            robust = float(np.nanpercentile(np.abs(ys[fin]), 90)) or 1.0
+            blow = max(10.0 * robust, 50.0)
+            for i in range(len(xs) - 1):
+                if (np.isfinite(ys[i]) and np.isfinite(ys[i + 1])
+                        and abs(ys[i]) > blow and abs(ys[i + 1]) > blow
+                        and ys[i] * ys[i + 1] < 0):
+                    mid = float((xs[i] + xs[i + 1]) / 2)
+                    if not any(abs(mid - p) < (x_max - x_min) / n * 2 for p in poles):
+                        poles.append(mid)
 
-        # 构建最终 xs/ys（含插入点）
-        if insertions:
-            insertions.sort(key=lambda t: t[1])
-            all_xs = list(xs)
-            all_ys = list(ys)
-            offset = 0
-            for x_val, after_idx in insertions:
-                idx = after_idx + offset + 1
-                all_xs.insert(idx, x_val)
-                y_val = _safe_point(func, x_val)
-                all_ys.insert(idx, y_val if np.isfinite(y_val) else np.nan)
-                offset += 1
-            xs = np.array(all_xs)
-            ys = np.array(all_ys)
+        # 3) 每个极点处插入 NaN，物理断开左右两支
+        for p in sorted({round(p, 9) for p in poles}):
+            if x_min < p < x_max:
+                k = int(np.searchsorted(xs, p))
+                xs = np.insert(xs, k, p)
+                ys = np.insert(ys, k, np.nan)
 
-    return xs, ys, asymptote_xs
+    # 稳健视野（仅在存在极点时收紧）：视野上限 = 极点邻域外最大值 ×1.2，
+    # 邻域内超限残值截 NaN。无极点函数（e^x、x³）不做任何截断。
+    if poles:
+        span = x_max - x_min
+        near_pole = np.zeros(len(xs), dtype=bool)
+        for p in poles:
+            near_pole |= np.abs(xs - p) < 0.015 * span
+        outside = np.isfinite(ys) & ~near_pole
+        if outside.any():
+            cap = max(1.2 * float(np.max(np.abs(ys[outside]))), 5.0)
+            ys = np.where(np.abs(ys) > cap, np.nan, ys)
+
+    return xs, ys, sorted({round(p, 6) for p in poles})
+
+
+def _analytic_poles(expr: sp.Expr, sym: sp.Symbol, lo: float, hi: float) -> list[float]:
+    """解析求区间内的垂直渐近线：有理分母零点 + tan/cot/sec/csc 奇点。"""
+    out: list[float] = []
+    try:
+        _, den = sp.fraction(sp.together(expr))
+        if den != 1:
+            out.extend(_roots_in_interval(den, sym, lo, hi))
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        for f in expr.atoms(sp.tan, sp.sec):
+            out.extend(_roots_in_interval(sp.cos(f.args[0]), sym, lo, hi))
+        for f in expr.atoms(sp.cot, sp.csc):
+            out.extend(_roots_in_interval(sp.sin(f.args[0]), sym, lo, hi))
+    except Exception:  # noqa: BLE001
+        pass
+    return out
+
+
+def _roots_in_interval(expr: sp.Expr, sym: sp.Symbol, lo: float, hi: float) -> list[float]:
+    """expr=0 在 [lo, hi] 内的实根（solveset 有限集；解不出返回空）。"""
+    try:
+        sols = sp.solveset(expr, sym, domain=sp.Interval(lo, hi))
+        if not isinstance(sols, sp.FiniteSet):
+            return []
+        out = []
+        for s in sols:
+            v = complex(sp.N(s))
+            if abs(v.imag) < 1e-9:
+                out.append(float(v.real))
+        return out
+    except Exception:  # noqa: BLE001
+        return []
 
 
 def _safe_point(func, x: float) -> float:
@@ -212,8 +248,6 @@ def find_asymptotes(
 
     # ── 垂直渐近线（分母零点）──
     try:
-        if isinstance(expr, sp.Rational) or expr.has(sp.Pow):
-            pass
         # 将表达式转为有理形式求分母零点
         numer, denom = sp.fraction(expr)
         if denom != 1:

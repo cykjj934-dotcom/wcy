@@ -17,7 +17,7 @@ router = APIRouter(prefix="/knowledge-graph", tags=["knowledge-graph"])
 
 
 @router.get("/mastery-tree")
-async def get_mastery_tree() -> dict[str, Any]:
+def get_mastery_tree() -> dict[str, Any]:
     """按分类分组的知识点掌握度清单（弱项优先排序）——主视图，比力导向图更直接可操作。"""
     from apex_graph import build_knowledge_graph
 
@@ -50,7 +50,7 @@ async def get_mastery_tree() -> dict[str, Any]:
 
 
 @router.get("/")
-async def get_knowledge_graph(category: str | None = Query(None)) -> dict[str, Any]:
+def get_knowledge_graph(category: str | None = Query(None)) -> dict[str, Any]:
     """题目 + 知识点混合图谱，供前端力导向图渲染。"""
     from apex_graph import GraphFilter, build_combined_graph, graph_stats
 
@@ -66,7 +66,7 @@ async def get_knowledge_graph(category: str | None = Query(None)) -> dict[str, A
 
 
 @router.get("/prerequisites")
-async def get_prerequisites() -> dict[str, Any]:
+def get_prerequisites() -> dict[str, Any]:
     """模块级先修链（人教A课程顺序）+ 真实掌握度 + "先补前置"建议。"""
     from apex_web.core.prereq import prerequisite_map
 
@@ -74,7 +74,7 @@ async def get_prerequisites() -> dict[str, Any]:
 
 
 @router.get("/insights")
-async def get_knowledge_graph_insights(top: int = Query(5, ge=1, le=20)) -> dict[str, Any]:
+def get_knowledge_graph_insights(top: int = Query(5, ge=1, le=20)) -> dict[str, Any]:
     """图分析洞察：枢纽节点、孤立节点、知识聚类、薄弱知识点推荐练习。"""
     from apex_graph import build_combined_graph, detect_communities, find_hubs, isolated_nodes
     from apex_graph.exceptions import GraphError

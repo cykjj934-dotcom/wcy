@@ -17,7 +17,7 @@ router = APIRouter(prefix="/practice", tags=["practice"])
 
 
 @router.get("/question")
-async def get_question(
+def get_question(
     mode: str = "random", category: str | None = None,
     sub_category: str | None = None, qid: int | None = None,
 ) -> dict[str, Any]:
@@ -26,15 +26,31 @@ async def get_question(
     return practice_data(db, mode, category=category, sub_category=sub_category, qid=qid)
 
 
+@router.get("/modules")
+def get_modules() -> dict[str, Any]:
+    """专项训练模块清单：题库大/小模块 + 学生自己的正确率与薄弱标记。
+
+    练习页"专项"选择面板的数据源——学生直接看到每个模块有多少题可练、
+    自己的近期正确率、哪些小模块薄弱，点选即进入专项训练。
+    """
+    from apex_web.core.practice import practice_modules
+    return practice_modules(get_db())
+
+
 @router.post("/answer")
-async def submit_answer(req: AnswerRequest) -> AnswerFeedback:
-    """判题 + 记录。"""
+def submit_answer(req: AnswerRequest) -> AnswerFeedback:
+    """判题 + 记录（阻塞端点 → def 进线程池，不冻结事件循环）。
+
+    allow_ai=True（练习页）时：本地规则/SymPy 无法精确判定的填空答案返回
+    need_ai_grading=True，前端自动转 AI 判定；速练/模考/课程等即时场景传
+    False，保持瞬时判定语义。
+    """
     db = get_db()
     from apex_web.core.practice import check_answer, record_attempt
     import traceback as _tb
 
     try:
-        fb = check_answer(db, req.qid, req.answer)
+        fb = check_answer(db, req.qid, req.answer, allow_ai=req.allow_ai)
         xp = 0
         fsrs_info: dict[str, Any] | None = None
         if fb["correct"] is not None:
@@ -56,7 +72,7 @@ async def submit_answer(req: AnswerRequest) -> AnswerFeedback:
             fsrs_info = raw.get("fsrs")
 
         return AnswerFeedback(
-            **fb, xp=xp, graph_image=None,
+            **fb, xp=xp,
             fsrs_interval_days=(fsrs_info or {}).get("interval_days"),
             fsrs_next_review=(fsrs_info or {}).get("next_review"),
         )
@@ -66,7 +82,74 @@ async def submit_answer(req: AnswerRequest) -> AnswerFeedback:
         raise
 
 
-# ── SSE 流式批改：AI 逐 token 输出，前端实时展示思考过程 ──────────────
+# ── 解答题批改 ────────────────────────────────────────────────────
+# 两个入口：SSE 流式（主路径，能看到推理过程）与阻塞式（回落）。
+# 前端在 SSE 不可用时会退到阻塞版——此前**这个端点根本不存在**，回落直接
+# 404，学生看到「批改请求失败」。反向代理若未关缓冲、或企业网络掐了
+# text/event-stream，SSE 就是不通的，那时回落是唯一的路，不能是死路。
+
+
+def _grade_solution_blocking(db: Any, req: AnswerRequest) -> dict[str, Any]:
+    """非流式批改：与 SSE 版同一套 prompt / 解析 / 入库口径。"""
+    from apex_web.core.cockpit import get_airouter, _extract_json  # noqa: PLC0415
+    from apex_web.core.practice import _build_grade_prompt, record_attempt  # noqa: PLC0415
+
+    prompt_data = _build_grade_prompt(db, req.qid, req.answer)
+    if prompt_data.get("need_self_review"):
+        return prompt_data
+
+    router_obj = get_airouter()
+    decision = router_obj.decide(4, task_type="judge")
+    fallback = {
+        "ok": True, "need_self_review": True, "score": None,
+        "standard_answer": prompt_data.get("standard_answer", ""),
+        "reference": prompt_data.get("reference", ""),
+    }
+    if not decision.usable:
+        return {**fallback, "reason": "AI 引擎离线，请对照参考答案自评"}
+
+    try:
+        text, _reasoning = router_obj._complete(  # noqa: SLF001
+            decision, prompt_data["prompt"], system=prompt_data["system"],
+            temperature=0.2, use_cache=False)
+    except Exception as exc:  # noqa: BLE001
+        return {**fallback, "reason": f"批改服务暂时不可用：{exc}"}
+
+    parsed = _extract_json(text) or {}
+    try:
+        score = max(0, min(100, int(parsed.get("score"))))
+    except (TypeError, ValueError):
+        return {**fallback, "reason": "AI 输出无法解析，请对照参考答案自评"}
+
+    is_correct = bool(parsed.get("is_correct", score >= 60))
+    error_type = parsed.get("error_type") or None
+    raw = record_attempt(db, req.qid, is_correct=is_correct, mistake_type=error_type,
+                         user_answer=req.answer, duration_seconds=req.duration_seconds)
+    xp_val = raw.get("xp", 0)
+    fsrs_info = raw.get("fsrs") or {}
+    return {
+        "ok": True, "need_self_review": False,
+        "score": score, "is_correct": is_correct,
+        "error_type": error_type if not is_correct else None,
+        "steps": [s for s in (parsed.get("steps") or []) if isinstance(s, dict)],
+        "summary": str(parsed.get("summary") or "").strip(),
+        "standard_answer": prompt_data.get("standard_answer", ""),
+        "reference": prompt_data.get("reference", ""),
+        "xp": int(getattr(xp_val, "xp", xp_val) or 0),
+        "fsrs_interval_days": fsrs_info.get("interval_days"),
+        "fsrs_next_review": fsrs_info.get("next_review"),
+    }
+
+
+@router.post("/grade-solution")
+def grade_solution(req: AnswerRequest) -> dict[str, Any]:
+    """解答题 AI 批改（阻塞式）。SSE 不可用时前端回落到这里。
+
+    普通 def：内部是同步阻塞调用（AI 请求 + SQLite），放事件循环上会卡全站，
+    交给 AnyIO 线程池执行。
+    """
+    return _grade_solution_blocking(get_db(), req)
+
 
 @router.post("/grade-solution/stream")
 async def grade_solution_stream(req: AnswerRequest) -> StreamingResponse:
@@ -116,29 +199,46 @@ async def grade_solution_stream(req: AnswerRequest) -> StreamingResponse:
             return
 
         collected: list[str] = []
+        # 断连取消：与 /cockpit/stream 同一机制——客户端断开时置位，worker
+        # 停止消费上游流，供应商侧随即中止生成（防推理槽被断连打满）。
+        import threading
+        cancel = threading.Event()
         try:
-            token_queue: asyncio.Queue[str | None] = asyncio.Queue()
+            event_queue: asyncio.Queue[tuple[str, str] | None] = asyncio.Queue()
             loop = asyncio.get_event_loop()
 
             def _stream_worker() -> None:
                 try:
-                    for token in router_obj.chat_stream(decision, prompt, system=system, temperature=0.2):
-                        collected.append(token)
-                        loop.call_soon_threadsafe(token_queue.put_nowait, token)
+                    # chat_stream 产出 ("token"|"reasoning", 文本) 事件；
+                    # 最终 JSON 只从正文 token 里解析（思维链可能含花括号）。
+                    for kind, text in router_obj.chat_stream(decision, prompt, system=system, temperature=0.2):
+                        if cancel.is_set():
+                            break
+                        if kind == "token":
+                            collected.append(text)
+                        loop.call_soon_threadsafe(event_queue.put_nowait, (kind, text))
+                except Exception as exc:  # noqa: BLE001
+                    loop.call_soon_threadsafe(event_queue.put_nowait, ("error", str(exc)))
                 finally:
-                    loop.call_soon_threadsafe(token_queue.put_nowait, None)
+                    loop.call_soon_threadsafe(event_queue.put_nowait, None)
 
             loop.run_in_executor(None, _stream_worker)
 
             while True:
-                token = await token_queue.get()
-                if token is None:
+                item = await event_queue.get()
+                if item is None:
                     break
-                yield _send("token", {"text": token})
+                kind, text = item
+                if kind == "error":
+                    yield _send("error", {"message": text})
+                    return
+                yield _send(kind, {"text": text})
 
         except Exception as exc:  # noqa: BLE001
             yield _send("error", {"message": str(exc)})
             return
+        finally:
+            cancel.set()
 
         # 解析最终 JSON
         raw_text = "".join(collected)
@@ -202,16 +302,14 @@ class StepCheckResult(BaseModel):
 
 
 @router.post("/step-check", response_model=StepCheckResult)
-async def step_check_api(req: StepCheckRequest) -> StepCheckResult:
+def step_check_api(req: StepCheckRequest) -> StepCheckResult:
     """本地 SymPy 步骤等价校验（零延迟，零 GPU 消耗）。
 
     判断两步之间是否数学等价：E_{n+1} 是否是 E_n 的等价变形。
     用于练习页面「逐步批改」功能的实时反馈。
     """
     from apex_web.core.step_checker import check_step_equivalence
-    result = await asyncio.to_thread(
-        check_step_equivalence, req.expr_prev, req.expr_curr, req.variables
-    )
+    result = check_step_equivalence(req.expr_prev, req.expr_curr, req.variables)
     return StepCheckResult(**result)
 
 
@@ -223,7 +321,7 @@ class SelfGradeRequest(BaseModel):
 
 
 @router.post("/self-grade", include_in_schema=False)
-async def self_grade_api(req: SelfGradeRequest) -> dict[str, Any]:
+def self_grade_api(req: SelfGradeRequest) -> dict[str, Any]:
     """解答题自评落库（AI 离线时的兜底：学生对照参考答案自行判定）。"""
     db = get_db()
     from apex_web.core.practice import record_attempt
@@ -243,19 +341,39 @@ class GenerateRequest(BaseModel):
     count: int = 3
 
 
-@router.post("/generate")
-async def generate_questions_api(req: GenerateRequest) -> dict[str, Any]:
-    """小模块没题时 AI 现场出题（Ollama 本地推理，20-60 秒）。
+_STUDENT_DAILY_GEN_CAP = 20  # 学生每日 AI 出题上限（防低质量题灌爆共享题库）
 
-    生成的题目永久入库（source='ai_generated'），带避重 prompt + 入库前查重；
-    同一模块 30 秒冷却，防止重试风暴。学生和管理员都可触发——题是共享内容。
+
+@router.post("/generate")
+def generate_questions_api(req: GenerateRequest) -> dict[str, Any]:
+    """小模块没题时 AI 现场出题（20-60 秒）。
+
+    生成的题目永久入库（source='ai_generated'），带避重 prompt + 入库前查重
+    + 答案自洽校验；同一模块 30 秒冷却。学生可触发（题是共享内容、空模块
+    出题是核心体验），但受每日配额限制——共享题库的批量灌入只留给管理员。
     """
     from apex_web.core.ai_generate import generate_for_topic
-    from .context import get_main_db
+    from .context import get_current_user, get_main_db
 
     main_db = get_main_db()
-    result = await asyncio.to_thread(
-        generate_for_topic, main_db,
+    user = get_current_user() or {}
+    if user.get("role") != "admin":
+        import datetime as _dt
+        quota_key = f"genquota:{user.get('id', 0)}:{_dt.date.today().isoformat()}"
+        row = main_db.query_one("SELECT value FROM system_config WHERE key = ?", (quota_key,))
+        used = int(row["value"]) if row and str(row["value"]).isdigit() else 0
+        if used >= _STUDENT_DAILY_GEN_CAP:
+            return {"ok": False, "created": 0, "ids": [],
+                    "reason": f"今日 AI 出题次数已用完（{_STUDENT_DAILY_GEN_CAP} 次/天）。"
+                              "可以先练现有题目，或请老师补充题库"}
+        main_db.execute(
+            "INSERT INTO system_config (key, value, updated_at) VALUES (?,?,datetime('now')) "
+            "ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at",
+            (quota_key, str(used + 1)),
+        )
+
+    result = generate_for_topic(
+        main_db,
         category=req.category, sub_category=req.sub_category or None,
         count=max(1, min(5, req.count)),
     )
@@ -263,7 +381,7 @@ async def generate_questions_api(req: GenerateRequest) -> dict[str, Any]:
 
 
 @router.get("/topics")
-async def get_topics() -> dict[str, Any]:
+def get_topics() -> dict[str, Any]:
     """按当前用户学习阶段返回 AI 训练舱可选主题（高一二隐藏未学内容）。"""
     from apex_web.core.grade import allowed_topics, current_stage
     return {"stage": current_stage(), "topics": allowed_topics()}
@@ -300,14 +418,14 @@ async def get_enrichment(qid: int, user_answer: str = Query(default="")) -> dict
 
 
 @router.get("/hint/{qid}")
-async def get_hint(qid: int) -> list[dict[str, Any]]:
+def get_hint(qid: int) -> list[dict[str, Any]]:
     db = get_db()
     from apex_web.core.practice import hint_ladder
     return hint_ladder(db, qid)
 
 
 @router.get("/variant/{qid}")
-async def get_variant(qid: int) -> list[dict[str, Any]]:
+def get_variant(qid: int) -> list[dict[str, Any]]:
     db = get_db()
     from apex_web.core.practice import generate_variant
     return generate_variant(db, qid)
@@ -316,7 +434,7 @@ async def get_variant(qid: int) -> list[dict[str, Any]]:
 # ── 收藏（每用户独立，存各自库 system_config，键 fav:{qid}）────────
 
 @router.post("/favorite/{qid}")
-async def toggle_favorite(qid: int) -> dict[str, Any]:
+def toggle_favorite(qid: int) -> dict[str, Any]:
     """收藏/取消收藏（toggle）。"""
     from apex_db.crud.reviews import get_config, set_config
 
@@ -328,7 +446,7 @@ async def toggle_favorite(qid: int) -> dict[str, Any]:
 
 
 @router.get("/favorites")
-async def list_favorites() -> dict[str, Any]:
+def list_favorites() -> dict[str, Any]:
     """收藏列表（含题卡数据，可直接点开重练）。"""
     from apex_web.core.practice import parse_options
 

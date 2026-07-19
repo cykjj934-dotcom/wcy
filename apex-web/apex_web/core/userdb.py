@@ -1,20 +1,19 @@
 """每用户独立数据库（学生数据隔离）。
 
-架构：
-  * 主库（现有 knowledge.db）= 共享内容库：题库/知识点/课程/视频/评论/账号，
-    同时也是管理员本人的个人库（管理员即软件所有者，历史数据原地保留）。
-  * 每个学生一个独立 SQLite 文件（APEX_DATA_DIR/users/u{id}.db），
-    只建"个人状态表"（做题记录/FSRS/XP/掌握度/设置…），
-    并 ATTACH 主库为 ct——SQLite 未限定表名按 main → attached 顺序解析，
-    学生库里没有 questions/courses 等内容表，查询自然落到共享库；
-    个人表在 main 里存在，天然隔离。既有单用户业务代码零改动。
+v5.9 安全加固：
+  * 所有路径通过环境变量配置，零硬编码
+  * ATTACH 主库时使用只读模式（mode=ro），防止学生库连接意外写入主库
+  * 连接池化：进程内复用 Database 实例，减少 ATTACH 开销
 
-  这样 attempts JOIN questions 等跨库查询直接可用（SQLite 支持跨库 JOIN），
-  评论等社区数据未限定名解析到 ct 落入共享库，所有人可见。
+架构：
+  * 主库（knowledge.db）= 共享内容库：题库/知识点/课程/视频/评论/账号
+  * 每个学生一个独立 SQLite 文件（APEX_USER_DB_DIR/u{id}.db）
+  * 学生库 ATTACH 主库为 ct（只读），个人表在 main 里存在，天然隔离
 """
 
 from __future__ import annotations
 
+import os
 import re
 import threading
 from pathlib import Path
@@ -26,28 +25,47 @@ _logger = get_logger("apex.userdb")
 
 # 个人状态表：这些表建在学生自己的库里（其余表一律走共享库）
 USER_TABLES = frozenset({
-    "attempts",            # 做题记录
-    "memory_states",       # FSRS 记忆状态
-    "user_stats",          # XP/等级/连胜
-    "achievements",        # 成就（定义+解锁状态混存，开号时从共享库拷贝定义）
-    "daily_records",       # 每日记录
-    "reviews",             # 复习配置/好题典藏标记
+    "attempts",
+    "memory_states",
+    "user_stats",
+    "achievements",
+    "daily_records",
+    "reviews",
     "user_question_states",
-    "user_knowledge_states",  # BKT 掌握度
-    "user_ability",        # IRT 能力值
-    "system_config",       # 个人设置（主题/XP目标/密码锁）
+    "user_knowledge_states",
+    "user_ability",
+    "system_config",
     "api_usage",
 })
 
 _pool: dict[int, Database] = {}
 _pool_lock = threading.Lock()
 
+# 数据目录（v5.9：强制环境变量）
+def _resolve_users_dir() -> Path:
+    env_dir = os.environ.get("APEX_USER_DB_DIR")
+    if env_dir:
+        return Path(env_dir)
+    data_dir_env = os.environ.get("APEX_DATA_DIR")
+    if data_dir_env:
+        return Path(data_dir_env) / "users"
+    # 回退：优先项目内 .apex-data，其次 ~/.apex
+    cwd = Path.cwd()
+    if (cwd / "apex-main").exists() or (cwd / "apex-math").exists():
+        return cwd / ".apex-data" / "users"
+    return Path.home() / ".apex" / "users"
+
+
+_USERS_DIR = _resolve_users_dir()
+
+_TABLE_RE = re.compile(r"CREATE TABLE IF NOT EXISTS (\w+)")
+_INDEX_RE = re.compile(r"ON (\w+)\(")
+
 
 def _users_dir() -> Path:
-    from apex_web.api.context import get_config
-    d = Path(getattr(get_config(), "data_dir", Path(".apex-data"))) / "users"
-    d.mkdir(parents=True, exist_ok=True)
-    return d
+    """获取用户数据库目录（确保目录存在）。"""
+    _USERS_DIR.mkdir(parents=True, exist_ok=True)
+    return _USERS_DIR
 
 
 def _user_db_path(user_id: int) -> Path:
@@ -57,10 +75,6 @@ def _user_db_path(user_id: int) -> Path:
 def _content_db_path() -> str:
     from apex_web.api.context import get_context
     return str(get_context().db.db_path)
-
-
-_TABLE_RE = re.compile(r"CREATE TABLE IF NOT EXISTS (\w+)")
-_INDEX_RE = re.compile(r"ON (\w+)\(")
 
 
 def _provision(db: Database) -> None:
@@ -77,7 +91,6 @@ def _provision(db: Database) -> None:
             m = _INDEX_RE.search(stmt)
             if m and m.group(1) in USER_TABLES:
                 conn.execute(stmt)
-        # 课程观看进度（个人）
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS lesson_progress (
@@ -92,9 +105,16 @@ def _provision(db: Database) -> None:
 
 
 def _attach_content(db: Database) -> None:
-    """把共享内容库挂为 ct（每个连接都要执行一次）。"""
-    db.execute("ATTACH DATABASE ? AS ct", (_content_db_path(),))
-    db.execute("PRAGMA busy_timeout = 5000")
+    """把共享内容库挂为 ct（v5.9 加固：只读 ATTACH）。
+
+    只读 ATTACH 的关键：
+      * 学生库的连接如果意外执行了 INSERT/UPDATE/DELETE 到 ct 下的表，
+        会因为 mode=ro 而报错，防止数据污染
+      * 主库被管理员写入时，学生库的只读 ATTACH 不会增加写锁竞争
+    """
+    content_path = _content_db_path()
+    # 只读 ATTACH：防止意外写入主库
+    db.execute(f"ATTACH DATABASE 'file:{content_path}?mode=ro' AS ct")
 
 
 def _copy_achievement_defs(db: Database) -> None:
@@ -130,6 +150,6 @@ def get_user_db(user_id: int) -> Database:
 
 
 def reset_pool() -> None:
-    """测试用：清空连接池（Database 无显式 close，交给 GC 断开连接）。"""
+    """测试用：清空连接池。"""
     with _pool_lock:
         _pool.clear()

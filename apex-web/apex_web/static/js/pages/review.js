@@ -24,23 +24,24 @@ async function load_review() {
         return html`<div class="card" style="padding:.8rem;display:flex;justify-content:space-between;align-items:flex-start;gap:1rem;border-radius:var(--radius-sm);background:var(--surface-rise)">
         <div style="flex:1;min-width:0">
           <div class="flex items-center gap-2 mb-1 flex-wrap">
-            <span style="font-size:.6rem;padding:.1rem .4rem;border-radius:3px;background:rgba(59,130,246,.1);color:var(--blue)">${esc(r.category)}</span>
+            <span style="font-size:.6rem;padding:.1rem .4rem;border-radius:3px;background:rgba(91,141,239,.1);color:var(--blue)">${esc(r.category)}</span>
             <span style="color:var(--amber);font-size:.65rem">${r.difficulty_stars}</span>
-            ${r.overdue_days > 0 ? html`<span style="font-size:.6rem;padding:.1rem .4rem;border-radius:3px;background:rgba(239,68,68,.1);color:var(--rose)">逾期 ${r.overdue_days} 天</span>` : ''}
+            ${r.overdue_days > 0 ? html`<span style="font-size:.6rem;padding:.1rem .4rem;border-radius:3px;background:rgba(224,112,112,.1);color:var(--rose)">逾期 ${r.overdue_days} 天</span>` : ''}
           </div>
+          ${figureBlock(r, { placeholder: false })}
           <p style="font-size:.78rem;color:var(--text-dim);line-height:1.5">${esc(r.content)}</p>
-          ${why.length ? html`<p style="font-size:.62rem;color:var(--text-muted);margin-top:.3rem">🧠 ${why.join(' · ')}</p>` : ''}
+          ${why.length ? html`<p style="font-size:.62rem;color:var(--text-muted);margin-top:.3rem">${why.join(' · ')}</p>` : ''}
           <div id="rv-ans-${r.id}" class="hidden" style="margin-top:.45rem;padding:.5rem .6rem;border-radius:6px;background:var(--surface-rise);font-size:.78rem"></div>
-          <button class="btn btn-ghost btn-sm" id="rv-btn-${r.id}" onclick="revealAnswer(${r.id})" style="font-size:.62rem;padding:.2rem .5rem;margin-top:.35rem">👁 先回忆，再看答案</button>
+          <button class="btn btn-ghost btn-sm" id="rv-btn-${r.id}" onclick="revealAnswer(${r.id})" style="font-size:.62rem;padding:.2rem .5rem;margin-top:.35rem">先回忆，再看答案</button>
         </div>
         <div class="flex flex-col gap-1 flex-shrink-0">
-          <button class="btn btn-ghost btn-sm" onclick="rateReview(${r.id},5)" style="color:var(--emerald);font-size:.65rem;padding:.25rem .5rem">😎 很轻松</button>
+          <button class="btn btn-ghost btn-sm" onclick="rateReview(${r.id},5)" style="color:var(--emerald);font-size:.65rem;padding:.25rem .5rem">很轻松</button>
           <button class="btn btn-ghost btn-sm" onclick="rateReview(${r.id},4)" style="color:var(--blue);font-size:.65rem;padding:.25rem .5rem">✓ 会了</button>
-          <button class="btn btn-ghost btn-sm" onclick="rateReview(${r.id},2)" style="color:var(--amber);font-size:.65rem;padding:.25rem .5rem">😵 有点难</button>
+          <button class="btn btn-ghost btn-sm" onclick="rateReview(${r.id},2)" style="color:var(--amber);font-size:.65rem;padding:.25rem .5rem">有点难</button>
           <button class="btn btn-ghost btn-sm" onclick="rateReview(${r.id},1)" style="color:var(--rose);font-size:.65rem;padding:.25rem .5rem">✗ 忘了</button>
         </div>
       </div>`; }).join('')
-    : '<span class="text-dim" style="font-size:.78rem;text-align:center;display:block;padding:2rem">暂无待复习题目，休息一下吧 ☕</span>';
+    : '<span class="text-dim" style="font-size:.78rem;text-align:center;display:block;padding:2rem">暂无待复习题目，休息一下吧 </span>';
   setTimeout(() => renderMath($('r-list')), 100);
 }
 // Anki 式主动回忆：先凭记忆作答，点按钮对照答案，再自评评分
@@ -69,7 +70,7 @@ async function rateReview(qid, rating) {
   // 间隔透明化：评分立刻告诉学生下次什么时候再见到这道题
   if (res && res.scheduled && res.interval_days != null) {
     const d = res.interval_days;
-    showToast(`🧠 已安排：下次复习 ${d < 1 ? '今天稍后' : Math.round(d) + ' 天后'}`, 'success');
+    showToast(`已安排：下次复习 ${d < 1 ? '今天稍后' : Math.round(d) + ' 天后'}`, 'success');
   }
   load_review(); load_dashboard();
 }

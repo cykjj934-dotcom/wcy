@@ -6,9 +6,16 @@
 
 注意：代数化简证明 diff==0 时是**严格证明**（置信度 1.0）；当化简无法判定、
 仅靠数值采样全部通过时给出的是**高置信度**结论（约 0.97）而非绝对证明——
-有限个有理采样点无法排除所有反例（如仅在无理点或定义域边界处相异的情形），
-且数值法对**实数定义域差异不敏感**（例如 log(x^2) 与 2*log(x) 在 x>0 处恒等、
-但 x<0 时定义域不同，会被判为等价）。需要严格定义域判定时应结合 error_diagnosis。
+有限个有理采样点无法排除所有反例（如仅在无理点或定义域边界处相异的情形）。
+
+实数定义域差异的处理：等价判定基于**公共定义域上取值一致**（(x²-1)/(x-1)
+与 x+1、exp(log(x)) 与 x 判等价——化简放大定义域是老师接受的常规操作）。
+但采样中发现的「一侧有定义、另一侧无定义」的点会**完整记录**在
+``details["domain"]``（expr1_undefined_at / expr2_undefined_at），由知道推导
+方向的上层（如步骤校验）裁决：变形**缩小**定义域（log(x²)→2log(x) 丢 x<0）
+在解题里丢解，应判非法。两侧同时无定义（公共奇点，如 tan(x) 与
+sin(x)/cos(x) 在 π/2）不算差异；有定义一侧数值巨大（>1e6，可能是逼近同一
+奇点的数值噪声）的点不作为证据。
 """
 
 from __future__ import annotations
@@ -119,6 +126,9 @@ def _numeric_equal(
     passed = 0
     special_passed = 0
 
+    undef1: list[str] = []  # e1 无定义而 e2 有定义的采样点
+    undef2: list[str] = []  # e2 无定义而 e1 有定义的采样点
+
     # 1) 特殊值（仅单变量时逐一代入，多变量时所有变量取同一特殊值）
     for val in _SPECIAL_VALUES:
         subs = {s: val for s in symbols}
@@ -130,7 +140,11 @@ def _numeric_equal(
         elif ok is False:
             details["special_values"] = {"passed": False, "counter": str(subs)}
             return False, (subs, "special")
-        # ok is None -> 该点无定义，跳过
+        elif ok == "undef1":
+            undef1.append(str(subs))
+        elif ok == "undef2":
+            undef2.append(str(subs))
+        # ok is None -> 双方都无定义或求值故障，跳过
 
     # 2) 随机采样
     for _ in range(_NUM_SAMPLES):
@@ -144,23 +158,63 @@ def _numeric_equal(
             v2 = _safe_eval(e2, subs)
             details["numeric"] = {"passed": False, "samples": tested}
             return False, (subs, v1, v2)
+        elif ok == "undef1":
+            undef1.append(str(subs))
+        elif ok == "undef2":
+            undef2.append(str(subs))
 
     details["numeric"] = {
         "passed": tested > 0 and passed == tested,
         "samples_tested": tested,
         "special_passed": special_passed,
     }
+    if undef1 or undef2:
+        # 定义域差异不改变「公共定义域上等价」的判定，但如实记录，
+        # 供知道推导方向的上层（步骤校验）判「缩小定义域丢解」
+        details["domain"] = {
+            "expr1_undefined_at": undef1,
+            "expr2_undefined_at": undef2,
+        }
     if tested == 0:
         return None, None  # 没有有效采样点
     return (passed == tested), None
 
 
-def _compare_at(e1: sp.Expr, e2: sp.Expr, subs: dict) -> bool | None:
-    """在给定代入下比较两表达式。相等 True / 不等 False / 无定义 None。"""
+class _Undefined:
+    """标记：该采样点上表达式在实数范围内明确无定义（区别于求值故障）。"""
+
+    def __repr__(self) -> str:  # pragma: no cover - 仅用于反例展示
+        return "无定义"
+
+
+_UNDEFINED = _Undefined()
+
+
+def _compare_at(e1: sp.Expr, e2: sp.Expr, subs: dict) -> bool | str | None:
+    """在给定代入下比较两表达式。
+
+    返回：相等 True / 取值不等 False / 无法判定 None /
+    ``"undef1"``（仅 e1 无定义）/ ``"undef2"``（仅 e2 无定义）。
+    两侧都无定义（公共奇点）返回 None，不算差异。
+    """
     v1 = _safe_eval(e1, subs)
     v2 = _safe_eval(e2, subs)
     if v1 is None or v2 is None:
-        return None
+        return None  # 求值故障，不作为证据
+    d1 = v1 is _UNDEFINED
+    d2 = v2 is _UNDEFINED
+    if d1 and d2:
+        return None  # 公共无定义点，跳过
+    if d1 != d2:
+        defined = v2 if d1 else v1
+        try:
+            if abs(complex(defined)) > 1e6:
+                # 有定义一侧数值巨大：两式可能只是以不同精度逼近同一奇点，
+                # 数值噪声不足以断言定义域不同
+                return None
+        except (TypeError, ValueError):
+            return None
+        return "undef1" if d1 else "undef2"
     try:
         if v1.is_finite is False or v2.is_finite is False:
             return None
@@ -171,18 +225,22 @@ def _compare_at(e1: sp.Expr, e2: sp.Expr, subs: dict) -> bool | None:
         return None
 
 
-def _safe_eval(expr: sp.Expr, subs: dict) -> sp.Expr | None:
-    """代入并数值求值；遇到奇点/复数无定义返回 None。"""
+def _safe_eval(expr: sp.Expr, subs: dict) -> sp.Expr | _Undefined | None:
+    """代入并数值求值。
+
+    返回数值；实数范围内明确无定义（奇点/发散/非零虚部）返回 ``_UNDEFINED``；
+    求值本身出故障返回 None。
+    """
     try:
         value = expr.subs(subs)
         numeric = value.evalf()
         if numeric.has(sp.zoo, sp.nan, sp.oo, -sp.oo):
-            return None
+            return _UNDEFINED
         # 出现非零虚部说明该实数点上无定义（如 sqrt(负)、log(负)）
         if numeric.is_real is False:
             im = sp.im(numeric)
             if im != 0 and abs(complex(im)) > _TOL:
-                return None
+                return _UNDEFINED
         return numeric
     except Exception:  # noqa: BLE001
         return None

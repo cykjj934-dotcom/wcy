@@ -21,6 +21,8 @@ USER_PREF_KEYS = {
     "show_reasoning": str,
     # 高考年份：0 = 按年级自动推算（见 core/dashboard.gaokao_countdown）
     "gaokao_year": int,
+    # 训练舱引导模式（苏格拉底式追问）
+    "guided_mode": str,
 }
 
 

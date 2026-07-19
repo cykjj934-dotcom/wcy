@@ -1,4 +1,9 @@
-"""认证 API：注册 / 登录 / 登出 / 当前用户 / 修改年级与密码。"""
+"""认证 API：注册 / 登录 / 登出 / 当前用户 / 修改年级与密码。
+
+v5.9 安全加固：
+  * 注册接口返回的 user.role 反映新的默认策略（默认 student）
+  * 登录接口正确传递 role 信息
+"""
 
 from __future__ import annotations
 
@@ -20,6 +25,7 @@ class Credentials(BaseModel):
     username: str
     password: str
     grade: str = "高三"
+    admin_token: str = ""   # 仅注册用：设了 APEX_ADMIN_TOKEN 时，凭此领取管理员
 
 
 class GradeUpdate(BaseModel):
@@ -45,6 +51,14 @@ def require_admin() -> dict[str, Any]:
     return user
 
 
+def require_teacher() -> dict[str, Any]:
+    """教师或管理员均可访问。"""
+    user = require_login()
+    if user.get("role") not in ("admin", "teacher"):
+        raise HTTPException(403, "仅教师/管理员可执行此操作")
+    return user
+
+
 def _set_session_cookie(response: Response, request: Request, token: str) -> None:
     response.set_cookie(
         _COOKIE, token,
@@ -54,10 +68,18 @@ def _set_session_cookie(response: Response, request: Request, token: str) -> Non
     )
 
 
+@router.get("/register-policy")
+def register_policy() -> dict[str, Any]:
+    """公开：注册页策略。v7.0 邀请码已移除，恒返回 invite_required=False。"""
+    return {"ok": True, "invite_required": False}
+
+
 @router.post("/register")
-async def register(req: Credentials, request: Request, response: Response) -> dict[str, Any]:
+def register(req: Credentials, request: Request, response: Response) -> dict[str, Any]:
     db = get_main_db()
-    result = core_auth.register(db, req.username, req.password, req.grade)
+    result = core_auth.register(db, req.username, req.password, req.grade,
+                                admin_token=req.admin_token,
+                                ip=client_ip(request))
     if not result["ok"]:
         return result
     # 注册成功直接登录
@@ -69,7 +91,7 @@ async def register(req: Credentials, request: Request, response: Response) -> di
 
 
 @router.post("/login")
-async def login(req: Credentials, request: Request, response: Response) -> dict[str, Any]:
+def login(req: Credentials, request: Request, response: Response) -> dict[str, Any]:
     result = core_auth.login(get_main_db(), req.username, req.password, client_ip(request))
     if not result["ok"]:
         return result
@@ -78,7 +100,7 @@ async def login(req: Credentials, request: Request, response: Response) -> dict[
 
 
 @router.post("/logout")
-async def logout(request: Request, response: Response) -> dict[str, Any]:
+def logout(request: Request, response: Response) -> dict[str, Any]:
     token = request.cookies.get(_COOKIE, "")
     core_auth.logout(get_main_db(), token)
     response.delete_cookie(_COOKIE)
@@ -86,13 +108,13 @@ async def logout(request: Request, response: Response) -> dict[str, Any]:
 
 
 @router.get("/me")
-async def me() -> dict[str, Any]:
+def me() -> dict[str, Any]:
     user = require_login()
     return {"ok": True, "user": user}
 
 
 @router.post("/grade")
-async def set_grade(req: GradeUpdate) -> dict[str, Any]:
+def set_grade(req: GradeUpdate) -> dict[str, Any]:
     user = require_login()
     if not core_auth.update_grade(get_main_db(), int(user["id"]), req.grade):
         raise HTTPException(422, f"年级需为：{' / '.join(core_auth.STAGES)}")
@@ -100,17 +122,15 @@ async def set_grade(req: GradeUpdate) -> dict[str, Any]:
 
 
 @router.post("/password")
-async def change_password(req: PasswordChange, request: Request) -> dict[str, Any]:
+def change_password(req: PasswordChange, request: Request) -> dict[str, Any]:
+    """修改密码。旧密码直接比对哈希（不再借道 login 流程），成功后
+    吊销本人其他设备的会话，当前会话保留不受影响。"""
     user = require_login()
-    db = get_main_db()
-    check = core_auth.login(db, user["username"], req.old_password, client_ip(request))
-    if not check["ok"]:
-        return {"ok": False, "error": "当前密码不正确"}
-    # 校验用的临时会话立即作废
-    core_auth.logout(db, check["token"])
-    if len(req.new_password) < 6:
-        return {"ok": False, "error": "新密码至少 6 位"}
-    import bcrypt
-    new_hash = bcrypt.hashpw(req.new_password.encode("utf-8"), bcrypt.gensalt(rounds=12)).hex()
-    db.execute("UPDATE users SET password_hash = ? WHERE id = ?", (new_hash, user["id"]))
-    return {"ok": True}
+    return core_auth.change_password(
+        get_main_db(),
+        int(user["id"]),
+        req.old_password,
+        req.new_password,
+        ip=client_ip(request),
+        keep_token=request.cookies.get(_COOKIE, ""),
+    )

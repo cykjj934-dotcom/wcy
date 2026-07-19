@@ -1,18 +1,18 @@
-"""apex-adaptive — 自适应学习引擎。
+"""apex-adaptive — 自适应学习引擎（v7.0：HO-DINA 认知诊断）。
 
-提供 IRT 能力估计 + BKT 知识追踪 + 自适应难度调整，
-实现个性化学习路径推荐与一键跳过简单题。
+HO-DINA（高阶 DINA）在线认知诊断替换原 IRT + BKT 双模型：
+  * 单题多知识点（Q 矩阵合取门）
+  * 高阶能力 θ 给知识点掌握概率提供冷启动先验
+  * 答错时按"其余必备技能是否掌握"分配责任
 
 核心类：
-    :class:`IRTEngine` — 项目反应理论能力估计。
-    :class:`BKTEngine` — 贝叶斯知识追踪。
-    :class:`AdaptiveEngine` — 自适应学习门面。
+    :class:`HODINAEngine`  — 纯内存 HO-DINA 模型。
+    :class:`AdaptiveEngine` — 带 DB 持久化的自适应门面（对外接口不变）。
 """
 
 from __future__ import annotations
 
-from .bkt import BKTEngine
+from .cognitive_diagnosis import HODINAEngine
 from .engine import AdaptiveEngine
-from .irt import IRTEngine
 
-__all__ = ["AdaptiveEngine", "BKTEngine", "IRTEngine"]
+__all__ = ["AdaptiveEngine", "HODINAEngine"]

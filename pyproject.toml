@@ -1,7 +1,7 @@
 [project]
 name = "project-apex"
 version = "0.5.0"
-description = "Project Apex 高中数学学习平台 v5 — 20 个业务模块 + 原生 JS 单页 Web UI + 纯本地 Ollama 推理"
+description = "Project Apex 高中数学学习平台 v7 — 21 个业务模块 + 原生 JS 单页 Web UI + 纯云端 LLM API（BYOK，无需本地模型）"
 requires-python = ">=3.12"
 readme = "README.md"
 dependencies = [
@@ -12,7 +12,6 @@ dependencies = [
 members = [
     "apex-config",
     "apex-logger",
-    "apex-crypto",
     "apex-db",
     "apex-seed",
     "apex-math",
@@ -20,23 +19,20 @@ members = [
     "apex-graph",
     "apex-fsrs",
     "apex-review-scheduler",
+    "apex-variant",
     "apex-xp",
-    "apex-achievements",
     "apex-mistakes",
     "apex-import",
-    "apex-variant",
     "apex-review-engine",
     "apex-main",
     "apex-web",
     "apex-math-formula",
     "apex-adaptive",
-    "apex-ollama",
 ]
 
 [tool.uv.sources]
 apex-config = { workspace = true }
 apex-logger = { workspace = true }
-apex-crypto = { workspace = true }
 apex-db = { workspace = true }
 apex-seed = { workspace = true }
 apex-math = { workspace = true }
@@ -44,17 +40,15 @@ apex-graphics = { workspace = true }
 apex-graph = { workspace = true }
 apex-fsrs = { workspace = true }
 apex-review-scheduler = { workspace = true }
+apex-variant = { workspace = true }
 apex-xp = { workspace = true }
-apex-achievements = { workspace = true }
 apex-mistakes = { workspace = true }
 apex-import = { workspace = true }
-apex-variant = { workspace = true }
 apex-review-engine = { workspace = true }
 apex-main = { workspace = true }
 apex-web = { workspace = true }
 apex-math-formula = { workspace = true }
 apex-adaptive = { workspace = true }
-apex-ollama = { workspace = true }
 
 [dependency-groups]
 dev = [
@@ -66,7 +60,6 @@ dev = [
 testpaths = [
     "apex-config/tests",
     "apex-logger/tests",
-    "apex-crypto/tests",
     "apex-db/tests",
     "apex-seed/tests",
     "apex-math/tests",
@@ -75,15 +68,12 @@ testpaths = [
     "apex-fsrs/tests",
     "apex-review-scheduler/tests",
     "apex-xp/tests",
-    "apex-achievements/tests",
     "apex-mistakes/tests",
     "apex-import/tests",
-    "apex-variant/tests",
     "apex-review-engine/tests",
     "apex-main/tests",
     "apex-math-formula/tests",
     "apex-adaptive/tests",
-    "apex-ollama/tests",
     "apex-web/tests",
 ]
 addopts = "-q --import-mode=importlib"

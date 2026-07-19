@@ -10,15 +10,19 @@ function render_cockpit() {
           <option value="1">★ 简单</option><option value="2">★★ 较易</option><option value="3" selected>★★★ 中等</option><option value="4">★★★★ 较难</option><option value="5">★★★★★ 困难</option>
         </select>
         <button class="btn btn-primary btn-sm" onclick="startCockpit()">开始训练</button>
-        <button class="btn btn-ghost btn-sm" onclick="explainConcept()" title="不出题，让 AI 讲解一个概念">📖 概念讲解</button>
+        <button class="btn btn-ghost btn-sm" onclick="explainConcept()" title="不出题，让 AI 讲解一个概念">概念讲解</button>
         <label id="c-stream-toggle" style="display:flex;align-items:center;gap:.3rem;cursor:pointer;font-size:.72rem;color:var(--text-muted);margin-left:.5rem">
           <input type="checkbox" id="c-stream" onchange="S.cockpitStream=!!$('c-stream').checked" style="accent-color:var(--blue)">
           <span>打字机</span>
         </label>
+        <label id="c-guided-toggle" style="display:flex;align-items:center;gap:.3rem;cursor:pointer;font-size:.72rem;color:var(--text-muted);margin-left:.5rem">
+          <input type="checkbox" id="c-guided" onchange="toggleGuidedMode()" style="accent-color:var(--violet)">
+          <span>引导模式</span>
+        </label>
       </div>
+      <div id="c-guided-hint" class="hidden" style="padding:.35rem 1rem;font-size:.68rem;color:var(--violet);background:rgba(157,140,255,.06);border-bottom:1px solid var(--border)">AI 将通过提问引导你思考，不会直接给答案</div>
       <div id="c-chat" style="flex:1;overflow-y:auto;padding:1rem;display:flex;flex-direction:column;gap:.75rem">
         <div class="text-dim text-center" style="padding:3rem;font-size:.82rem">
-          <div style="font-size:2rem;margin-bottom:.5rem">🤖</div>
           选择一个知识点和难度，点击「开始训练」让 AI 为你出题
         </div>
       </div>
@@ -31,6 +35,28 @@ function render_cockpit() {
     </div>`;
   attachMathKeyboards();
   loadCockpitTopics();
+  loadGuidedModePref();
+}
+
+function toggleGuidedMode() {
+  const checked = $('c-guided').checked;
+  S.cockpitGuided = checked;
+  const hint = $('c-guided-hint');
+  if (hint) hint.classList.toggle('hidden', !checked);
+  // 持久化到用户设置
+  api('/settings/', { method: 'POST', body: JSON.stringify({ guided_mode: checked }) }).catch(() => {});
+}
+
+async function loadGuidedModePref() {
+  try {
+    const s = await api('/settings/');
+    const checked = !!s.guided_mode;
+    S.cockpitGuided = checked;
+    const cb = $('c-guided');
+    if (cb) cb.checked = checked;
+    const hint = $('c-guided-hint');
+    if (hint) hint.classList.toggle('hidden', !checked);
+  } catch (e) {}
 }
 
 async function loadCockpitTopics() {
@@ -52,7 +78,7 @@ async function startCockpit() {
   try {
     const res = await api('/cockpit/', {
       method: 'POST',
-      body: JSON.stringify({ topic: S.cockpitTopic, difficulty: S.cockpitDiff, history: [] }),
+      body: JSON.stringify({ topic: S.cockpitTopic, difficulty: S.cockpitDiff, history: [], guided_mode: !!S.cockpitGuided }),
     });
     $('c-chat').innerHTML = '';
     cockpitBubble('ai', res.reply, res.reasoning);
@@ -92,13 +118,13 @@ async function sendCockpit() {
   try {
     const res = await api('/cockpit/', {
       method: 'POST',
-      body: JSON.stringify({ topic: S.cockpitTopic, difficulty: S.cockpitDiff, message: text, history: S.cockpitHistory }),
+      body: JSON.stringify({ topic: S.cockpitTopic, difficulty: S.cockpitDiff, message: text, history: S.cockpitHistory, guided_mode: !!S.cockpitGuided }),
     });
     cockpitBubble('ai', res.reply, res.reasoning);
     S.cockpitHistory.push({ role: 'assistant', content: res.reply });
     if (res.finished) load_dashboard();
   } catch (e) {
-    cockpitBubble('ai', `⚠️ 回复失败：${e.message}`, '');
+    cockpitBubble('ai', `回复失败：${e.message}`, '');
   }
 }
 
@@ -113,8 +139,8 @@ async function sendCockpitStream(text) {
   try {
     const resp = await fetch('/api/cockpit/stream', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ topic: S.cockpitTopic, difficulty: S.cockpitDiff, message: text, history: S.cockpitHistory }),
+      headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': _csrfToken() },
+      body: JSON.stringify({ topic: S.cockpitTopic, difficulty: S.cockpitDiff, message: text, history: S.cockpitHistory, guided_mode: !!S.cockpitGuided }),
       signal: aborter.signal,
     });
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
@@ -145,7 +171,7 @@ async function sendCockpitStream(text) {
             details.className = 'chat-think';
             details.style.cssText = 'margin-bottom:.75rem';
             details.innerHTML = `
-              <summary style="cursor:pointer;color:var(--blue);font-size:.7rem;user-select:none">💭 思考中…</summary>
+              <summary style="cursor:pointer;color:var(--blue);font-size:.7rem;user-select:none">思考中…</summary>
               <div class="think-content" style="margin-top:.5rem;padding:.625rem;background:var(--bg);border-radius:6px;font-size:.75rem;line-height:1.6;color:var(--text-muted);white-space:pre-wrap;max-height:200px;overflow-y:auto"></div>`;
             rawBubble.querySelector('.chat-ai').prepend(details);
             reasoningAppended = true;
@@ -169,9 +195,9 @@ async function sendCockpitStream(text) {
 
         } else if (evt.type === 'error') {
           if (rawBubble) {
-            rawBubble.querySelector('.chat-text').textContent = `⚠️ ${evt.payload.message}`;
+            rawBubble.querySelector('.chat-text').textContent = `${evt.payload.message}`;
           } else {
-            cockpitBubble('ai', `⚠️ ${evt.payload.message}`, '');
+            cockpitBubble('ai', `${evt.payload.message}`, '');
           }
           replyDone = true;
 
@@ -187,7 +213,7 @@ async function sendCockpitStream(text) {
               const tc = rawBubble.querySelector('.think-content');
               if (tc) tc.textContent = reasoning;
               const summ = rawBubble.querySelector('summary');
-              if (summ) { summ.textContent = '💭 查看思考过程'; summ.style.color = 'var(--blue)'; }
+              if (summ) { summ.textContent = '查看思考过程'; summ.style.color = 'var(--blue)'; }
             }
             renderMath(rawBubble);
           } else {
@@ -195,6 +221,13 @@ async function sendCockpitStream(text) {
             cockpitBubble('ai', reply, reasoning);
           }
           S.cockpitHistory.push({ role: 'assistant', content: reply });
+          // 降级可感知：主力失败由瀑布链备用供应商接管时，学生应当知道
+          if (evt.payload.engine && evt.payload.engine.degraded && $('c-chat')) {
+            const note = document.createElement('div');
+            note.style.cssText = 'font-size:.68rem;color:var(--text-muted);text-align:center;margin:.35rem 0';
+            note.textContent = '主力引擎暂不可用，本条回答已由备用模型完成，质量可能略有差异';
+            $('c-chat').appendChild(note);
+          }
           if (evt.payload.finished) load_dashboard();
         }
       }
@@ -202,9 +235,9 @@ async function sendCockpitStream(text) {
 
     if (!replyDone) {
       if (rawBubble) {
-        rawBubble.querySelector('.chat-text').textContent = '⚠️ 连接中断，请重试';
+        rawBubble.querySelector('.chat-text').textContent = '连接中断，请重试';
       } else {
-        cockpitBubble('ai', '⚠️ 连接中断，请重试', '');
+        cockpitBubble('ai', '连接中断，请重试', '');
       }
     }
   } catch (e) {
@@ -214,13 +247,13 @@ async function sendCockpitStream(text) {
       try {
         const res = await api('/cockpit/', {
           method: 'POST',
-          body: JSON.stringify({ topic: S.cockpitTopic, difficulty: S.cockpitDiff, message: text, history: S.cockpitHistory }),
+          body: JSON.stringify({ topic: S.cockpitTopic, difficulty: S.cockpitDiff, message: text, history: S.cockpitHistory, guided_mode: !!S.cockpitGuided }),
         });
         cockpitBubble('ai', res.reply, res.reasoning);
         S.cockpitHistory.push({ role: 'assistant', content: res.reply });
         if (res.finished) load_dashboard();
       } catch (e2) {
-        cockpitBubble('ai', `⚠️ 回复失败：${e2.message}`, '');
+        cockpitBubble('ai', `回复失败：${e2.message}`, '');
       }
     }
   } finally {
@@ -254,7 +287,7 @@ function cockpitBubble(role, text, reasoning) {
       ${role === 'ai' && reasoning ? html`
         <details class="chat-think" style="margin-bottom:.75rem">
           <summary style="cursor:pointer;color:var(--blue);font-size:.7rem;user-select:none">
-            💭 查看思考过程
+            查看思考过程
           </summary>
           <div style="margin-top:.5rem;padding:.625rem;background:var(--bg);border-radius:6px;font-size:.75rem;line-height:1.6;color:var(--text-muted);white-space:pre-wrap;max-height:200px;overflow-y:auto">${esc(reasoning)}</div>
         </details>` : ''}
@@ -268,29 +301,6 @@ function cockpitBubble(role, text, reasoning) {
     if (thinkContent) renderMath(thinkContent);
   }, 100);
   return div;  // 流式模式需要引用，以便后续追加内容
-}
-
-function cockpitBubble(role, text, reasoning) {
-  const div = document.createElement('div');
-  div.style.cssText = `display:flex;${role === 'user' ? 'justify-content:flex-end' : ''}`;
-  div.innerHTML = html`
-    <div class="chat-bubble ${role === 'ai' ? 'chat-ai' : 'chat-user'}">
-      ${role === 'ai' && reasoning ? html`
-        <details class="chat-think" style="margin-bottom:.75rem">
-          <summary style="cursor:pointer;color:var(--blue);font-size:.7rem;user-select:none">
-            💭 查看思考过程
-          </summary>
-          <div style="margin-top:.5rem;padding:.625rem;background:var(--bg);border-radius:6px;font-size:.75rem;line-height:1.6;color:var(--text-muted);white-space:pre-wrap;max-height:200px;overflow-y:auto">${esc(reasoning)}</div>
-        </details>` : ''}
-      <div class="chat-text" style="line-height:1.6">${esc(text)}</div>
-    </div>`;
-  $('c-chat').appendChild(div);
-  $('c-chat').scrollTop = $('c-chat').scrollHeight;
-  setTimeout(() => {
-    renderMath(div);
-    const thinkContent = div.querySelector('details div');
-    if (thinkContent) renderMath(thinkContent);
-  }, 100);
 }
 
 // ═══════════════════════════════════════════════════════════════

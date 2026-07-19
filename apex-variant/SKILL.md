@@ -20,7 +20,7 @@ description: Project Apex 高质量变式题多重审核引擎。针对用户错
 | `.generate_variants(qid, error_type=..., count=3)` | 错因分析→三重闭环→去重→分级→入库 |
 | `.get_variants(qid)` / `.get_variant_meta(vid)` | 变式题库查询 |
 | `.recommend_variants(knowledge_point=..., limit=5)` | 按薄弱点推荐 |
-| `.submit_generation_job(qid, ...)` | 经 apex-jobqueue 异步生成，返回 job_id |
+| `.submit_generation_job(qid, ...)` | 异步生成，返回 job_id |
 | `analyze_error_cause(content, error_type=...)` | 错因→靶向变式类型 |
 | `MultiAgentPipeline(client=..., solver=...)` | 三重审核闭环（generate/verify/polish/run） |
 | `check_variant_quality(original, variant, vtype)` | 质量评估（相似度/结构/难度/等级） |

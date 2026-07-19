@@ -2,20 +2,20 @@ function render_speed_drill() {
   $('content').innerHTML = html`
 <div style="max-width:860px;margin:0 auto">
   <div class="card card-enter" style="padding:1.25rem;margin-bottom:1rem">
-    <div class="section-title" style="margin-bottom:.75rem">⚡ 选择速练模式</div>
+    <div class="section-title" style="margin-bottom:.75rem">选择速练模式</div>
     <div class="flex gap-3 flex-wrap">
       <div class="card card-action" style="flex:1;min-width:180px;padding:1.25rem;text-align:center;border:2px solid transparent" id="drill-card-basic" onclick="startDrill('basic')">
-        <div style="font-size:1.6rem;margin-bottom:.4rem">🌱</div>
+        <div style="font-size:1.6rem;margin-bottom:.4rem"></div>
         <div style="font-weight:700;font-size:.9rem">基础速练</div>
         <div style="font-size:.68rem;color:var(--text-muted);margin-top:.2rem">难度 ★★ · 15题 · 每题计时</div>
       </div>
       <div class="card card-action" style="flex:1;min-width:180px;padding:1.25rem;text-align:center;border:2px solid transparent" id="drill-card-medium" onclick="startDrill('medium')">
-        <div style="font-size:1.6rem;margin-bottom:.4rem">🔥</div>
+        <div style="font-size:1.6rem;margin-bottom:.4rem"></div>
         <div style="font-weight:700;font-size:.9rem">中等速练</div>
         <div style="font-size:.68rem;color:var(--text-muted);margin-top:.2rem">难度 ★★★ · 15题 · 每题计时</div>
       </div>
       <div class="card card-action" style="flex:1;min-width:180px;padding:1.25rem;text-align:center;border:2px solid transparent" id="drill-card-hard" onclick="startDrill('hard')">
-        <div style="font-size:1.6rem;margin-bottom:.4rem">💎</div>
+        <div style="font-size:1.6rem;margin-bottom:.4rem"></div>
         <div style="font-weight:700;font-size:.9rem">压轴速练</div>
         <div style="font-size:.68rem;color:var(--text-muted);margin-top:.2rem">难度 ★★★★★ · 15题 · 每题计时</div>
       </div>
@@ -80,12 +80,12 @@ function drillShowQ() {
   const isChoice = q.question_type === 'single_choice' || q.question_type === 'multi_choice';
   st.choiceSel = new Set();
   $('drill-progress').textContent = `第 ${st.idx+1} / ${st.qs.length} 题`;
-  let qHtml = `<div class="flex gap-2 mb-2"><span class="tag" style="background:rgba(99,102,241,.1);color:#818cf8">${esc(q.category)}</span>${isChoice ? `<span class="tag" style="background:rgba(139,92,246,.1);color:#a78bfa">${q.question_type === 'multi_choice' ? '多选' : '单选'}</span>` : ''}<span style="color:var(--warning);margin-left:auto">${esc(q.difficulty_stars||'')}</span></div><div>${esc(q.content)}</div>`;
+  let qHtml = `<div class="flex gap-2 mb-2"><span class="tag" style="background:rgba(99,102,241,.1);color:#818cf8">${esc(q.category)}</span>${isChoice ? `<span class="tag" style="background:rgba(157,140,255,.1);color:#a78bfa">${q.question_type === 'multi_choice' ? '多选' : '单选'}</span>` : ''}<span style="color:var(--warning);margin-left:auto">${esc(q.difficulty_stars||'')}</span></div>${figureBlock(q)}<div>${esc(q.content)}</div>`;
   if (isChoice && (q.options || []).length) {
     qHtml += `<div class="space-y-2 mt-3" id="drill-opts">` + q.options.map(o => `
       <div class="card drill-opt" data-key="${esc(o.key)}" onclick="drillToggleChoice('${esc(o.key)}', ${q.question_type === 'multi_choice'})"
            style="padding:.55rem .8rem;border-radius:var(--radius-sm);background:var(--surface-rise);cursor:pointer;display:flex;gap:.6rem;align-items:baseline;border:1.5px solid var(--border)">
-        <b style="font-size:.8rem;flex-shrink:0">${esc(o.key)}.</b><span style="font-size:.85rem;line-height:1.6">${o.text}</span>
+        <b style="font-size:.8rem;flex-shrink:0">${esc(o.key)}.</b><span style="font-size:.85rem;line-height:1.6">${esc(o.text)}</span>
       </div>`).join('') + '</div>';
   }
   $('drill-q').innerHTML = qHtml;
@@ -116,7 +116,7 @@ function drillToggleChoice(key, isMulti) {
   document.querySelectorAll('#drill-opts .drill-opt').forEach(el => {
     const on = st.choiceSel.has(el.dataset.key);
     el.style.borderColor = on ? 'var(--blue)' : 'var(--border)';
-    el.style.background = on ? 'rgba(59,130,246,.08)' : 'var(--surface-rise)';
+    el.style.background = on ? 'rgba(91,141,239,.08)' : 'var(--surface-rise)';
   });
 }
 
@@ -134,7 +134,7 @@ async function drillSubmit() {
     const fbEl = $('drill-fb'); fbEl.classList.remove('hidden');
     const ok = fb.correct === true;
     st.results[st.idx] = ok;
-    fbEl.innerHTML = `<div style="padding:.6rem .8rem;border-radius:var(--radius-sm);border-left:3px solid ${ok?'var(--success)':'var(--error)'};background:${ok?'rgba(16,185,129,.05)':'rgba(239,68,68,.05)'}"><strong>${ok?'✅ 正确':'❌ 有误'}</strong> — ${esc(fb.standard_answer||'')} <span style="float:right;font-size:.68rem;color:var(--text-muted)">用时 ${elapsed}s</span></div>`;
+    fbEl.innerHTML = `<div style="padding:.6rem .8rem;border-radius:var(--radius-sm);border-left:3px solid ${ok?'var(--success)':'var(--error)'};background:${ok?'rgba(69,179,132,.05)':'rgba(224,112,112,.05)'}"><strong>${ok?'正确':'有误'}</strong> — ${esc(fb.standard_answer||'')} <span style="float:right;font-size:.68rem;color:var(--text-muted)">用时 ${elapsed}s</span></div>`;
     whenMathReady(() => renderMath(fbEl));
     setTimeout(() => { st.idx++; drillShowQ(); }, 1500);
   } catch(e) { showToast('提交失败'); }
@@ -163,7 +163,6 @@ function drillFinish() {
   $('drill-result').classList.remove('hidden');
   $('drill-result').innerHTML = html`
 <div class="card card-enter" style="padding:2rem;text-align:center">
-  <div style="font-size:2.5rem;margin-bottom:.5rem">🏁</div>
   <div style="font-size:1.3rem;font-weight:700;margin-bottom:1rem">速练完成！</div>
   <div class="grid grid-4" style="gap:1rem;margin-bottom:1.5rem">
     <div class="card" style="padding:1rem;background:var(--surface-rise)"><div style="font-size:1.4rem;font-weight:700;color:${accColor}">${correctCount}/${st.qs.length}</div><div style="font-size:.7rem;color:var(--text-muted)">正确率 ${accuracy}%</div></div>
@@ -171,14 +170,11 @@ function drillFinish() {
     <div class="card" style="padding:1rem;background:var(--surface-rise)"><div style="font-size:1.4rem;font-weight:700;color:var(--warning)">${avgSecs}s</div><div style="font-size:.7rem;color:var(--text-muted)">平均每题</div></div>
     <div class="card" style="padding:1rem;background:var(--surface-rise)"><div style="font-size:1.4rem;font-weight:700;color:var(--text-dim)">${st.qs.length}</div><div style="font-size:.7rem;color:var(--text-muted)">完成题数</div></div>
   </div>
-  ${slowQ ? `<div style="font-size:.75rem;color:var(--text-muted);margin-bottom:1rem">⏱️ 用时最长: ${esc(clipMath(slowQ.content||'', 50))}…</div>` : ''}
-  <button class="btn btn-primary" onclick="startDrill('${st.level}')">🔄 再来一轮</button>
+  ${slowQ ? `<div style="font-size:.75rem;color:var(--text-muted);margin-bottom:1rem">用时最长: ${esc(clipMath(slowQ.content||'', 50))}…</div>` : ''}
+  <button class="btn btn-primary" onclick="startDrill('${st.level}')">再来一轮</button>
   <button class="btn btn-ghost btn-sm" onclick="nav('mistakes')" style="margin-left:.5rem">查看错题本</button>
   <button class="btn btn-ghost btn-sm" onclick="nav('dashboard')" style="margin-left:.5rem">返回首页</button>
 </div>`;
   whenMathReady(() => renderMath($('drill-result')));
 }
 
-// ═══════════════════════════════════════════════════════════════
-// 🏆 成就（后端 apex-achievements，32 个成就的进度与解锁展示）
-// ═══════════════════════════════════════════════════════════════

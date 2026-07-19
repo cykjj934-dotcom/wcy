@@ -45,6 +45,7 @@ from .models import (
     SystemConfig,
     Tag,
     UserStats,
+    infer_question_type,
 )
 from .repair import RepairReport, rebuild_indexes, repair_database
 
@@ -76,6 +77,7 @@ __all__ = [
     "TransactionError",
     "UserStats",
     "crud",
+    "infer_question_type",
     "migrate",
     "models",
     "needs_migration",

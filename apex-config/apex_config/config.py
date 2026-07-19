@@ -24,6 +24,15 @@ _CONFIG_FILENAME = "config.json"
 _KEY_FILENAMES: dict[str, str] = {
     "api": "api_key.enc",
     "vision": "vision_key.enc",
+    "deepseek": "deepseek_key.enc",   # 瀑布链副供应商（压轴档）
+    "gemini": "gemini_key.enc",       # 瀑布链副供应商（证明档）
+}
+# kind → config 字段名（set/load 时回填）
+_KEY_FIELDS: dict[str, str] = {
+    "api": "api_key",
+    "vision": "vision_api_key",
+    "deepseek": "deepseek_api_key",
+    "gemini": "gemini_api_key",
 }
 
 # 2026-07-24 起 DeepSeek 停用的旧模型名：迁移时一律清空，让供应商预设接管。
@@ -59,6 +68,13 @@ def _resolve_data_dir(override: Path | None) -> Path:
 
 # 环境变量可覆盖配置文件中的值，方便在 CI/容器等场景使用
 _ENV_OVERRIDE_MAP: dict[str, str] = {
+    # 本地 Ollama
+    "ollama_enabled": "APEX_OLLAMA_ENABLED",
+    "ollama_base_url": "APEX_OLLAMA_BASE_URL",
+    "ollama_model": "APEX_OLLAMA_MODEL",
+    "ollama_model_fast": "APEX_OLLAMA_MODEL_FAST",
+    "ollama_concurrency": "APEX_OLLAMA_CONCURRENCY",
+    # 云端 API
     "api_key": "APEX_API_KEY",
     "api_provider": "APEX_API_PROVIDER",
     "api_base_url": "APEX_API_BASE_URL",
@@ -68,16 +84,15 @@ _ENV_OVERRIDE_MAP: dict[str, str] = {
     "vision_provider": "APEX_VISION_PROVIDER",
     "vision_api_key": "APEX_VISION_API_KEY",
     "vision_model": "APEX_VISION_MODEL",
-    "ollama_base_url": "OLLAMA_BASE_URL",
-    "ollama_model": "OLLAMA_MODEL",
-    "prefer_local_model": "PREFER_LOCAL_MODEL",
+    "embed_provider": "APEX_EMBED_PROVIDER",
+    "embed_model": "APEX_EMBED_MODEL",
     "ui_theme": "APEX_UI_THEME",
 }
 
 # 旧环境变量名兼容：新名未设置时按此表回退。
-_ENV_LEGACY_FALLBACK: dict[str, str] = {
-    "APEX_API_KEY": "DEEPSEEK_API_KEY",
-}
+# v7.0 移除 APEX_API_KEY←DEEPSEEK_API_KEY 的回退——DeepSeek 现在是瀑布链
+# 副供应商（APEX_DEEPSEEK_KEY），不能再被当成主 Key。
+_ENV_LEGACY_FALLBACK: dict[str, str] = {}
 
 
 def _env_value(env_var: str) -> str | None:
@@ -96,37 +111,39 @@ def _migrate_legacy_fields(raw: dict[str, Any]) -> tuple[dict[str, Any], bool]:
         (raw, changed): changed 为 True 表示做了迁移修改，调用方应回写磁盘。
     """
     changed = False
-    has_legacy = any(
-        key in raw
-        for key in (
-            "deepseek_api_key", "deepseek_base_url", "deepseek_model",
-            "deepseek_timeout", "deepseek_max_retries", "deepseek_enable_thinking",
-        )
-    )
-    if raw.get("deepseek_api_key") and not raw.get("api_key"):
-        raw["api_key"] = raw["deepseek_api_key"]
-    legacy_model = raw.get("deepseek_model")
-    if legacy_model and legacy_model not in _RETIRED_API_MODELS and not raw.get("api_model"):
-        raw["api_model"] = legacy_model
-    legacy_url = str(raw.get("deepseek_base_url") or "").rstrip("/")
-    if legacy_url and legacy_url != _LEGACY_DEEPSEEK_BASE_URL and not raw.get("api_base_url"):
-        raw["api_base_url"] = legacy_url
+    # 「死标记」：仅这些 v5.6-era 字段存在时才视为老配置需要迁移。
+    # 注意：deepseek_api_key 在 v7.0 已是**存活字段**（瀑布链副供应商 Key），
+    # 不能再当作 legacy 处理，否则会把用户填的 DeepSeek Key 误搬到 api_key 并删除。
+    dead_markers = ("deepseek_base_url", "deepseek_model",
+                    "deepseek_timeout", "deepseek_max_retries", "deepseek_enable_thinking")
+    has_legacy = any(k in raw for k in dead_markers)
+    if has_legacy:
+        # 老配置里 deepseek_api_key 曾是主 Key → 迁到 api_key（仅当主 Key 空）
+        if raw.get("deepseek_api_key") and not raw.get("api_key"):
+            raw["api_key"] = raw.pop("deepseek_api_key")
+            changed = True
+        legacy_model = raw.get("deepseek_model")
+        if legacy_model and legacy_model not in _RETIRED_API_MODELS and not raw.get("api_model"):
+            raw["api_model"] = legacy_model
+        legacy_url = str(raw.get("deepseek_base_url") or "").rstrip("/")
+        if legacy_url and legacy_url != _LEGACY_DEEPSEEK_BASE_URL and not raw.get("api_base_url"):
+            raw["api_base_url"] = legacy_url
+        for key in dead_markers:
+            if raw.pop(key, None) is not None:
+                changed = True
     # 已停用的模型名清空，让供应商预设接管（否则 2026-07-24 后请求必挂）。
     if raw.get("api_model") in _RETIRED_API_MODELS:
         raw["api_model"] = ""
     if raw.get("api_model_fast") in _RETIRED_API_MODELS:
         raw["api_model_fast"] = ""
-    for key in (
-        "deepseek_api_key", "deepseek_base_url", "deepseek_model",
-        "deepseek_timeout", "deepseek_max_retries", "deepseek_enable_thinking",
-    ):
-        if raw.pop(key, None) is not None:
-            changed = True
+    # v8.0：本地模型字段已复活（CPU Ollama 混合架构），不再清除。
+    # 旧字段 api_overflow_threshold / prefer_local_model 仍废弃。
 
-    # v5.7 API 优先翻转：存量用户（有 deepseek_* 残留）的 prefer_local_model
-    # 可能为 true（旧默认），强制设为 false 以匹配新的 API 优先语义。
-    if has_legacy and raw.get("prefer_local_model"):
-        raw["prefer_local_model"] = False
+    # v5.8：默认供应商从 deepseek 切换为 zhipu（GLM-4.7-Flash 永久免费）。
+    # 存量用户如果 api_provider 仍是 deepseek 且未自定义模型，自动迁移为 zhipu。
+    # 幂等：已经是 zhipu 或用户主动配过自定义模型的不受影响。
+    if raw.get("api_provider") == "deepseek" and not raw.get("api_model"):
+        raw["api_provider"] = "zhipu"
         changed = True
 
     return raw, changed
@@ -143,16 +160,26 @@ def _apply_env_overrides(config: AppConfig) -> AppConfig:
         env_val = _env_value(env_var)
         if env_val is None:
             continue
-        # 尝试转换类型（int/float/bool）
+        # 类型安全转换：坏值（如 int 字段给 "3.5"/"abc"）跳过该覆盖并告警，
+        # 绝不让一个写错的环境变量炸掉整个配置加载。
         field_type = type(getattr(config, field_name, None))
-        if field_type is int:
-            overrides[field_name] = int(env_val)
-        elif field_type is float:
-            overrides[field_name] = float(env_val)
-        elif field_type is bool:
-            overrides[field_name] = env_val.lower() in ("1", "true", "yes", "on")
-        else:
-            overrides[field_name] = env_val
+        try:
+            if field_type is int:
+                # 容忍 "3.5" 这类浮点写法：截断取整而不是直接崩
+                overrides[field_name] = int(float(env_val))
+            elif field_type is float:
+                overrides[field_name] = float(env_val)
+            elif field_type is bool:
+                overrides[field_name] = env_val.lower() in ("1", "true", "yes", "on")
+            else:
+                overrides[field_name] = env_val
+        except (ValueError, TypeError):
+            import logging
+
+            logging.getLogger("apex.config").warning(
+                "环境变量 %s=%r 无法转换为 %s，已忽略该覆盖（沿用配置文件值）",
+                env_var, env_val, field_type.__name__,
+            )
     if overrides:
         config = config.model_copy(update=overrides)
     return config
@@ -207,13 +234,14 @@ def load_config(data_dir: Path | None = None) -> AppConfig:
     # 优先级：环境变量 > 加密 API Key 文件 > 配置文件明文
     config = _apply_env_overrides(config)
 
-    # 加密存储的 API Key（优先级略高于配置文件，但环境变量仍可覆盖）
-    stored_key = _read_api_key(base_dir, kind="api")
-    if stored_key and not _env_value("APEX_API_KEY"):
-        config = config.model_copy(update={"api_key": stored_key})
-    stored_vision = _read_api_key(base_dir, kind="vision")
-    if stored_vision and not _env_value("APEX_VISION_API_KEY"):
-        config = config.model_copy(update={"vision_api_key": stored_vision})
+    # 存储的 API Key（优先级略高于配置文件，但环境变量仍可覆盖）。
+    # 云端 SaaS 首选环境变量/密钥管理注入，落盘文件是本地开发兜底。
+    _KEY_ENV = {"api": "APEX_API_KEY", "vision": "APEX_VISION_API_KEY",
+                "deepseek": "APEX_DEEPSEEK_KEY", "gemini": "APEX_GEMINI_KEY"}
+    for _kind, _field in _KEY_FIELDS.items():
+        stored = _read_api_key(base_dir, kind=_kind)
+        if stored and not _env_value(_KEY_ENV.get(_kind, "")):
+            config = config.model_copy(update={_field: stored})
 
     # 首次运行：落盘一份默认配置，方便用户后续编辑。
     if not cfg_path.exists():
@@ -378,7 +406,7 @@ def set_api_key(api_key: str, *, data_dir: Path | None = None, kind: str = "api"
     base_dir = _resolve_data_dir(data_dir)
     base_dir.mkdir(parents=True, exist_ok=True)
     _write_api_key(api_key, base_dir, kind=kind)
-    field = "api_key" if kind == "api" else "vision_api_key"
+    field = _KEY_FIELDS.get(kind, "api_key")
     with _lock:
         if _cached_config is not None:
             _cached_config = _cached_config.model_copy(update={field: api_key})
@@ -393,41 +421,43 @@ def _write_api_key(api_key: str, data_dir: Path, *, kind: str = "api") -> None:
     if not api_key:
         path.unlink(missing_ok=True)
         return
-    _atomic_write_bytes(path, _encrypt_secret(api_key))
+    _atomic_write_bytes(path, _encrypt_secret(api_key, data_dir))
 
 
 def _read_api_key(data_dir: Path, *, kind: str = "api") -> str:
+    """读取落盘 Key。
+
+    v7.0（云端 SaaS）：Key 首选环境变量/密钥管理注入，落盘只是本地开发兜底。
+    apex-crypto 已移除——落盘改用 base64 混淆（不是加密，仅避免明文肉眼可读）。
+    旧的 AES 密文（gcm/gcm2 前缀）无法再解密，返回空串让用户重新填写。
+    """
     path = _api_key_path(data_dir, kind)
     if not path.exists():
         return ""
+    blob = path.read_bytes()
+    if blob.startswith(b"b64:"):
+        import base64
+        try:
+            return base64.b64decode(blob[4:]).decode("utf-8")
+        except Exception:  # noqa: BLE001
+            return ""
+    if blob.startswith((b"gcm:", b"gcm2:")):
+        # v6.x AES 密文，crypto 已移除无法解密——静默返回空，前端提示重填
+        import logging
+        logging.getLogger("apex.config").warning(
+            "检测到旧版加密 Key 文件（%s），加密模块已移除，请在设置页重新填写 API Key", path.name)
+        return ""
+    # 裸文本（极老格式）
     try:
-        return _decrypt_secret(path.read_bytes())
-    except Exception:
-        # 解密失败（换设备/密钥丢失）时不阻塞启动，返回空 key。
+        return blob.decode("utf-8").strip()
+    except Exception:  # noqa: BLE001
         return ""
 
 
-def _encrypt_secret(plaintext: str) -> bytes:
-    try:
-        from apex_crypto import encrypt_string  # type: ignore
-
-        return ("gcm:" + encrypt_string(plaintext)).encode("utf-8")
-    except Exception:
-        import base64
-
-        return b"b64:" + base64.b64encode(plaintext.encode("utf-8"))
-
-
-def _decrypt_secret(blob: bytes) -> str:
-    if blob.startswith(b"gcm:"):
-        from apex_crypto import decrypt_string  # type: ignore
-
-        return decrypt_string(blob[4:].decode("utf-8"))
-    if blob.startswith(b"b64:"):
-        import base64
-
-        return base64.b64decode(blob[4:]).decode("utf-8")
-    return blob.decode("utf-8")
+def _encrypt_secret(plaintext: str, data_dir: Path) -> bytes:
+    """base64 混淆落盘（非加密）。云端应改用环境变量/密钥管理注入。"""
+    import base64
+    return b"b64:" + base64.b64encode(plaintext.encode("utf-8"))
 
 
 # ---------------------------------------------------------------------------

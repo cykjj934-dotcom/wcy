@@ -22,7 +22,13 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import (
     Ed25519PublicKey,
 )
 
-from apex_crypto import sha256_hex
+import hashlib
+
+
+def sha256_hex(data: bytes) -> str:
+    """SHA-256 十六进制摘要（原 apex_crypto.sha256_hex，v7.0 内联）。"""
+    return hashlib.sha256(data).hexdigest()
+
 
 from .exceptions import ResourcePackError, ResourcePackSignatureError
 

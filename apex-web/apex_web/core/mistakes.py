@@ -43,6 +43,11 @@ def priority_mistakes(db: Database, data: dict[str, Any] | None = None) -> list[
             "difficulty_stars": "★" * max(1, min(5, round(diff * 5))),
             "wrong_count": wrong,
             "priority": int(wrong * diff * 100),
+            "_parent": getattr(q, "parent_id", None),
         })
     out.sort(key=lambda x: x["priority"], reverse=True)
+    from .practice import attach_figure_fields
+    attach_figure_fields(db, out, parent_key="_parent")
+    for it in out:
+        it.pop("_parent", None)
     return out

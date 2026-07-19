@@ -1,0 +1,67 @@
+{
+  "name": "Apex 数学满分引擎",
+  "short_name": "Apex",
+  "description": "高中数学一站式学习系统：看课、刷题、AI 训练舱、错题本、知识图谱与复习计划。可离线使用的独立应用。",
+  "lang": "zh-CN",
+  "dir": "ltr",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
+  "orientation": "portrait-primary",
+  "background_color": "#0B0B12",
+  "theme_color": "#6366F1",
+  "categories": ["education", "productivity"],
+  "icons": [
+    {
+      "src": "/static/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/static/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/static/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "/static/icons/apple-touch-icon.png",
+      "sizes": "180x180",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "学习驾驶舱",
+      "short_name": "训练舱",
+      "description": "进入 AI 训练舱智能出题",
+      "url": "/?page=cockpit"
+    },
+    {
+      "name": "智能刷题",
+      "short_name": "刷题",
+      "description": "按章节/题型开始练习",
+      "url": "/?page=practice"
+    },
+    {
+      "name": "错题本",
+      "short_name": "错题",
+      "description": "查看与重练错题",
+      "url": "/?page=mistakes"
+    },
+    {
+      "name": "我的看板",
+      "short_name": "看板",
+      "description": "查看学习数据看板",
+      "url": "/?page=dashboard"
+    }
+  ]
+}

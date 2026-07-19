@@ -99,22 +99,24 @@ def _verify_solvable(latex: str) -> bool:
     不做完整求解检验，只做语法合法性检查。
     """
     try:
-        from sympy import sympify, symbols  # type: ignore[import-untyped]
+        from sympy import sympify, symbols, SympifyError  # type: ignore[import-untyped]
         # 提取题目中第一个等式/表达式
         s = re.sub(r"\\[a-zA-Z]+\{?", "", latex)  # strip LaTeX commands
         s = re.sub(r"[{}]", "", s)
         s = re.sub(r"[^\d+\-*/^().a-zA-Z ]", "", s)
-        s = s.strip()
+        s = s.strip().replace("^", "**")  # 指数符号转 Python 幂运算符，便于 sympify
         if not s:
             return True
         x, y = symbols("x y")
         sympify(s.split("=")[0] or s, locals={"x": x, "y": y})
         return True
+    except SympifyError:
+        return False  # 语法非法，剔除该变式（不再静默放过）
     except Exception:  # noqa: BLE001
-        return True  # 宁可通过，避免误拦截正常题目
+        return True  # 其他意外（sympify 对合法式子的怪异拒识）宁可通过
 
 
-STRATEGIES = ["numeric_shift", "numeric_scale", "sign_flip", "exponent_shift"]
+STRATEGIES = ["numeric_shift", "numeric_scale", "sign_flip", "reciprocal", "exponent_shift"]
 
 
 def generate_ast_variants(
@@ -153,6 +155,7 @@ def generate_ast_variants(
             "numeric_shift": "数值平移变式（常数 ±Δ）",
             "numeric_scale": "数值放缩变式（常数 ×k）",
             "sign_flip": "符号翻转变式（改变正负性）",
+            "reciprocal": "倒数变换变式（a → 1/a）",
             "exponent_shift": "指数变化变式（次数 ±1）",
         }.get(strategy, "参数变式")
 

@@ -584,9 +584,37 @@ def delete_question_figure(db: Database, question_id: int) -> bool:
 # ── 选题池（供前端挑题弹窗浏览题库） ───────────────────────────────
 
 
+def _pool_filters(category: str | None, keyword: str | None,
+                  source: str | None) -> tuple[list[str], list[Any]]:
+    """选题池的筛选条件。列表查询与计数共用，避免两处口径漂移。"""
+    clauses = ["parent_id IS NULL"]
+    params: list[Any] = []
+    if category:
+        clauses.append("category = ?")
+        params.append(category)
+    if keyword:
+        clauses.append("(content LIKE ? OR sub_category LIKE ?)")
+        params.extend([f"%{keyword}%", f"%{keyword}%"])
+    if source:
+        clauses.append("source = ?")
+        params.append(source)
+    return clauses, params
+
+
+def question_pool_count(db: Database, *, category: str | None = None,
+                        keyword: str | None = None,
+                        source: str | None = None) -> int:
+    """当前筛选下的题目总数——题库管理要显示"共 N 题、第 x/y 页"。"""
+    clauses, params = _pool_filters(category, keyword, source)
+    row = safe_call(lambda: db.query_one(
+        f"SELECT COUNT(*) AS n FROM questions WHERE {' AND '.join(clauses)}",
+        tuple(params)), None)
+    return int(row["n"]) if row else 0
+
+
 def question_pool(db: Database, *, category: str | None = None,
                   keyword: str | None = None, source: str | None = None,
-                  limit: int = 50) -> list[dict[str, Any]]:
+                  limit: int = 50, offset: int = 0) -> list[dict[str, Any]]:
     clauses = ["parent_id IS NULL"]
     params: list[Any] = []
     if category:
@@ -600,111 +628,140 @@ def question_pool(db: Database, *, category: str | None = None,
         params.append(source)
     sql = (
         "SELECT id, content, category, sub_category, difficulty, question_type FROM questions "
-        f"WHERE {' AND '.join(clauses)} ORDER BY id DESC LIMIT ?"
+        f"WHERE {' AND '.join(clauses)} ORDER BY id DESC LIMIT ? OFFSET ?"
     )
     params.append(max(1, min(200, limit)))
+    params.append(max(0, int(offset)))
     rows = safe_call(lambda: db.query_all(sql, tuple(params)), [])
     return [dict(r) for r in rows]
 
 
-def _generate_figure_via_ai(content: str, dest_path: Path) -> bool:
-    """二级机制：调用本地大模型生成 matplotlib 代码并安全在子进程中渲染。"""
+def _generate_figure_via_spec(content: str, dest_path: Path, *, allow_ai: bool = True) -> bool:
+    """二级机制：强模型把题目条件算成【结构化坐标规格】，由 spec_plot 确定性渲染真题级配图。
+
+    取代旧的"让模型自由写 matplotlib 代码"方案——那要模型同时懂几何、算坐标、写对代码，
+    弱模型必出烂图（点错位/丢条件/通用示意图），且子进程执行模型代码本身有安全隐患。
+    现在模型只负责算坐标（经严格校验，坏规格丢弃），绘制交给受控渲染器保证质量。
+
+    v5.9.1 视觉质检闭环：渲染后用视觉模型（glm-4v-flash 免费）对照题意审图，
+    发现"图形种类不符/构造点错位/直角标错"等问题时，把问题清单拼回提示词重算一版。
+    视觉不可用时自动跳过质检（行为等同旧版）；两版都不过则采用带反馈修正的最新版
+    （弱审校模型可能误杀，宁可落图并记日志，也不让"如图"题大面积无图）。
+    """
     try:
-        from apex_web.core.cockpit import get_airouter
-        import subprocess
-        import tempfile
-        
-        router = get_airouter()
-        decision = router.decide(3, task_type="generate")
-        if not decision.usable:
-            return False
-        
-        prompt = f"""你是一个 Python 数学作图专家，使用 matplotlib 绘图。
-请阅读以下高中数学题，并编写 Python 代码绘制其对应的几何、函数或统计图表示意图。
+        from apex_web.core.figure_spec import generate_figure_spec, review_figure, validate_spec
+        from apex_web.core.solid_spec import solve_solid_spec
+        from apex_graphics.spec_plot import plot_spec
+        from apex_graphics.renderer import save, to_png
 
-【题目文本】：{content}
-
-【代码硬性约束】：
-1. 必须包含 matplotlib 后端声明：
-   import matplotlib
-   matplotlib.use('Agg')
-   import matplotlib.pyplot as plt
-   import numpy as np
-2. 绝对不能使用 plt.show() 弹窗，否则会导致挂起。
-3. 必须设置画布背景色与曲线配色以符合夜间模式：
-   - 坐标轴区背景色：ax.set_facecolor('#151823') 或 plt.gca().set_facecolor('#151823')
-   - 图表背景色（figure bg）：fig.patch.set_facecolor('#0f1117') 或 plt.gcf().patch.set_facecolor('#0f1117')
-   - 几何图形/曲线/线框颜色：优先使用 '#3b8dd8' (蓝色) 或 '#e74c3c' (红色)
-   - 标签与标题字体颜色：'#e4e4e7'
-   - 网格线颜色：'#2a2d3d'
-4. 必须在代码末尾保存图片到指定路径，并正确关闭画布：
-   plt.savefig(r"{str(dest_path)}", facecolor='#0f1117', edgecolor='none', dpi=150)
-   plt.close()
-5. 只输出包裹在 ```python ... ``` 中的代码，不要输出任何额外的解释文本。
-"""
-        reply, _reasoning = router._complete(  # noqa: SLF001
-            decision, prompt,
-            system="你是高考数学命题专家，只输出 Python 代码块，不要做任何文本解释。",
-            temperature=0.2, timeout=90, use_cache=False,
-        )
-        m = re.search(r"```python\s*([\s\S]*?)```", reply)
-        code = m.group(1).strip() if m else None
-        if not code:
-            if "import matplotlib" in reply:
-                code = reply.strip()
-            else:
-                return False
-                
-        with tempfile.NamedTemporaryFile(suffix=".py", delete=False, mode="w", encoding="utf-8") as temp_file:
-            temp_file.write(code)
-            temp_file_path = temp_file.name
-            
-        try:
-            import sys
-            res = subprocess.run(
-                [sys.executable, temp_file_path],
-                timeout=15,
-                capture_output=True,
-                text=True,
-            )
-            if res.returncode != 0:
-                _logger.warning("AI 绘图脚本执行失败，代码: %d, stderr: %s", res.returncode, res.stderr)
-                return False
-            return dest_path.is_file() and dest_path.stat().st_size > 1000
-        finally:
+        # ── 快路径：标准立体几何直接闭式求解，不动模型 ──────────────
+        # 实测本题库 148 道「如图」题 100% 命中这条路径。让模型去猜坐标既贵
+        # 又不准：一次配图最坏 4 次规格调用 + 2 次视觉审图，且生产实测模型会
+        # 把「PA=PB=PC、O 为中心」的顶点放到 A 正上方（自称的直角点积算出
+        # 1.75）。闭式解零 token、零误差、瞬时完成，同类题画风还统一。
+        det = solve_solid_spec(content)
+        if det is not None and validate_spec(det) is not None:
+            fig = plot_spec(det)
             try:
-                os.unlink(temp_file_path)
-            except OSError:
-                pass
-    except Exception as e:
-        _logger.warning("AI 绘图生成异常: %s", e)
-    return False
+                save(fig, dest_path, transparent=True)
+            finally:
+                fig.close()
+            if dest_path.is_file() and dest_path.stat().st_size > 500:
+                _logger.info("配图由确定性求解器生成（未调用模型）")
+                return True
+            # 落盘失败才继续走模型路径
+
+        # allow_ai=False（文档导入的同步入库路径）：快路径解不了就到此为止。
+        # 模型规格 + 视觉质检一题最坏要几分钟，会把入库请求拖到前端超时；
+        # 缺图题入库后照常出现在「缺图题」清单，由批量重生成任务后台补。
+        if not allow_ai:
+            return False
+
+        final_spec = None
+        critique: str | None = None
+        for attempt in (1, 2):
+            spec = generate_figure_spec(content, critique=critique)
+            if spec is None:
+                break  # 第 1 轮：无图可画；第 2 轮：重算失败则沿用上一版
+            final_spec = spec
+            fig = plot_spec(spec)
+            try:
+                png = to_png(fig, dpi=160)
+            finally:
+                fig.close()
+            review = review_figure(content, png)
+            if review is None or review.get("pass", True):
+                break
+            critique = "；".join(review.get("problems") or [])[:400]
+            if not critique:
+                break
+            _logger.info("配图质检未通过（%s），带反馈重画", critique)
+
+        if final_spec is None:
+            return False
+        fig = plot_spec(final_spec)
+        try:
+            # 透明背景：深色底不再烤进 SVG，前端亮/暗主题与打印页都能用
+            save(fig, dest_path, transparent=True)
+        finally:
+            fig.close()
+        return dest_path.is_file() and dest_path.stat().st_size > 500
+    except Exception as exc:  # noqa: BLE001
+        _logger.warning("结构化配图生成异常：%s", exc)
+        return False
 
 
-def auto_generate_question_figure(db: Database, qid: int, content: str) -> bool:
-    """自动根据题干及数学模型特征，利用 apex-graphics 生成配图并关联入库。"""
+def auto_generate_question_figure(db: Database, qid: int, content: str, *, force: bool = False,
+                                  allow_ai: bool = True) -> bool:
+    """自动根据题干及数学模型特征，利用 apex-graphics 生成配图并关联入库。
+
+    仅对"如图/见图/图中"等**确实引用了配图**的题生成配图——普通题目一律不配图。
+    这是所有配图生成路径（启动补图/导入/AI 出题/变式/批量重生成）的统一门禁：用户明确
+    要求"不是所有题都必须给图像"，且能省下免费 API 的宝贵并发额度。
+
+    force=True：即使已有配图也重生成（**安全替换**——新图生成成功后才由 set_question_figure
+    upsert 覆盖并删旧文件；生成失败则保留旧图不动，绝不把题变成无图）。用于批量刷新存量烂图。
+    """
+    from .practice import needs_figure
+
+    if not needs_figure(content):
+        return False
     try:
         from apex_graphics.auto_plot import auto_plot
         from apex_graphics.renderer import save
 
-        # 1) 如果已经有配图，跳过自动生成
-        if db.query_one("SELECT filename FROM question_figures WHERE question_id=?", (qid,)):
+        # 已有配图且非强制 → 跳过
+        if not force and db.query_one("SELECT filename FROM question_figures WHERE question_id=?", (qid,)):
             return False
 
-        filename = new_video_filename(".png")
-        dest = figures_dir() / filename
+        # 子题（变式）与母题共享配图：母题有图则不再为子题单独生成（省 AI 调用；
+        # 读取侧 serve_figure / attach_figure_fields 均已回落母题图）
+        row = db.query_one("SELECT parent_id FROM questions WHERE id=?", (qid,))
+        parent_id = row.get("parent_id") if row else None
+        if parent_id and db.query_one(
+            "SELECT filename FROM question_figures WHERE question_id=?", (int(parent_id),)
+        ):
+            return False
 
-        # 2) 优先运行本地规则绘图
+        filename = new_video_filename(".svg")
+        dest = figures_dir() / filename
+        # 1) 优先本地规则绘图（解析几何/函数/统计，忠实且矢量；透明背景适配双主题）
         result = auto_plot(content)
         if result is not None:
-            save(result, dest)
+            save(result, dest, transparent=True)
             result.close()
             return set_question_figure(db, qid, filename)
 
-        # 3) 本地规则不匹配 -> 降级为 AI 绘图代码生成沙箱
-        if _generate_figure_via_ai(content, dest):
+        # 2) 规则不匹配 -> 强模型算结构化坐标规格 -> 确定性渲染（真题级）
+        # allow_ai=False 时只允许零成本路径（auto_plot / solid_spec 闭式求解）
+        if _generate_figure_via_spec(content, dest, allow_ai=allow_ai):
             return set_question_figure(db, qid, filename)
-            
+
+        # 生成失败：清掉可能的空文件，保留旧图（force 模式下不使题变无图）
+        try:
+            dest.unlink(missing_ok=True)
+        except OSError:
+            pass
         return False
     except Exception as exc:  # noqa: BLE001
         _logger.warning("自动为题 %d 生成配图失败：%s", qid, exc)

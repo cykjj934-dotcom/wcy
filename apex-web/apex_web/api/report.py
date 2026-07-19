@@ -47,6 +47,55 @@ async def get_monthly_report(
     return _serialize(result)
 
 
+@router.get("/weekly/print")
+def weekly_print(user_id: int = Query(default=0)):
+    """家长/学员周报打印页（品牌白标 HTML，window.open 后 Ctrl+P 即可）。
+
+    不带 user_id：当前用户看自己。带 user_id：仅管理员，跨库看指定学生
+    （主库连接 ATTACH 学生个人库，questions 等内容表在主库解析）。
+    """
+    import sqlite3
+
+    from fastapi.responses import HTMLResponse
+
+    from apex_web.core.branding import get_branding
+    from apex_web.core.parent_report import collect_weekly, render_weekly_html
+
+    from .auth import require_admin, require_login
+    from .context import get_config, get_main_db
+
+    user = require_login()
+    branding = get_branding(get_main_db())
+
+    if user_id and user_id != user["id"]:
+        require_admin()
+        main_db = get_main_db()
+        # display_name 列是懒迁移加的，老库可能没有 → SELECT * 再 .get()
+        target = main_db.query_one("SELECT * FROM users WHERE id = ?", (user_id,))
+        if not target:
+            return HTMLResponse("<h3>学生不存在</h3>", status_code=404)
+        display = target.get("display_name") or target["username"]
+        from pathlib import Path
+        user_db_path = (Path(getattr(get_config(), "data_dir", Path(".apex-data")))
+                        / "users" / f"u{user_id}.db")
+        if not user_db_path.exists():
+            data = collect_weekly(lambda sql, p=(): [], "")
+        else:
+            alias = f"wr_u{user_id}"
+            main_db.execute(f"ATTACH DATABASE ? AS {alias}", (str(user_db_path),))
+            try:
+                data = collect_weekly(
+                    lambda sql, p=(): main_db.query_all(sql, p), f"{alias}.")
+            finally:
+                main_db.execute(f"DETACH {alias}")
+    else:
+        db = get_db()
+        display = user.get("username", "")
+        data = collect_weekly(lambda sql, p=(): db.query_all(sql, p), "")
+
+    return HTMLResponse(render_weekly_html(data, branding, display))
+
+
 @router.get("/gaokao-prediction")
 def get_gaokao_prediction() -> dict[str, Any]:
     """高考分数预测（纯统计：难度分桶正确率 × 新高考卷面结构，整卷历史校准）。"""

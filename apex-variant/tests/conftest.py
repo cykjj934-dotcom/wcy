@@ -23,7 +23,6 @@ def db() -> Iterator[Database]:
     database.close()
 
 
-
 @pytest.fixture()
 def original_id(db: Database) -> int:
     """一道经典定义域原题，返回其 id。"""

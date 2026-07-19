@@ -94,7 +94,7 @@ def _open_session(built: dict[str, Any], *, paper: dict[str, Any] | None = None)
 
 
 @router.get("/papers")
-async def get_papers() -> dict[str, Any]:
+def get_papers() -> dict[str, Any]:
     from apex_web.core.exam_papers import get_exam_history, list_papers
 
     db = get_db()
@@ -122,7 +122,7 @@ async def get_papers() -> dict[str, Any]:
 
 
 @router.post("/papers")
-async def create_paper_api(req: PaperCreateRequest) -> dict[str, Any]:
+def create_paper_api(req: PaperCreateRequest) -> dict[str, Any]:
     require_admin()
     from apex_web.core.exam_papers import create_paper
 
@@ -138,7 +138,7 @@ async def create_paper_api(req: PaperCreateRequest) -> dict[str, Any]:
 
 
 @router.post("/papers/import")
-async def import_paper_api(req: PaperImportRequest) -> dict[str, Any]:
+def import_paper_api(req: PaperImportRequest) -> dict[str, Any]:
     require_admin()
     from apex_web.core.exam_papers import import_paper
 
@@ -154,7 +154,7 @@ async def import_paper_api(req: PaperImportRequest) -> dict[str, Any]:
 
 
 @router.post("/papers/sample")
-async def create_sample_paper() -> dict[str, Any]:
+def create_sample_paper() -> dict[str, Any]:
     """一键生成「示例样卷」：补种选择题样题并按新高考结构组一张演示卷（幂等）。"""
     require_admin()
     from apex_web.core.sample_paper import ensure_sample_paper
@@ -163,7 +163,7 @@ async def create_sample_paper() -> dict[str, Any]:
 
 
 @router.delete("/papers/{pid}")
-async def delete_paper_api(pid: int, delete_questions: bool = False) -> dict[str, Any]:
+def delete_paper_api(pid: int, delete_questions: bool = False) -> dict[str, Any]:
     require_admin()
     from apex_web.core.exam_papers import delete_paper
 
@@ -173,7 +173,7 @@ async def delete_paper_api(pid: int, delete_questions: bool = False) -> dict[str
 
 
 @router.post("/papers/{pid}/start")
-async def start_paper(pid: int) -> dict[str, Any]:
+def start_paper(pid: int) -> dict[str, Any]:
     from apex_web.core.exam_papers import build_paper_exam
 
     built = build_paper_exam(get_db(), pid)
@@ -186,7 +186,7 @@ async def start_paper(pid: int) -> dict[str, Any]:
 
 
 @router.post("/generate")
-async def generate_exam() -> dict[str, Any]:
+def generate_exam() -> dict[str, Any]:
     from apex_web.core.exam_papers import build_sim_exam
 
     built = build_sim_exam(get_db())
@@ -208,7 +208,7 @@ def _earned_score(fb: dict[str, Any], score_each: float) -> float:
 
 
 @router.post("/submit")
-async def submit_exam(req: ExamSubmitRequest) -> dict[str, Any]:
+def submit_exam(req: ExamSubmitRequest) -> dict[str, Any]:
     from apex_db.crud import questions as questions_crud
     from apex_db.crud.reviews import get_config
     from apex_web.core.exam_papers import record_exam_history
@@ -307,7 +307,7 @@ async def submit_exam(req: ExamSubmitRequest) -> dict[str, Any]:
 
 
 @router.get("/history")
-async def exam_history(limit: int = 20) -> dict[str, Any]:
+def exam_history(limit: int = 20) -> dict[str, Any]:
     from apex_web.core.exam_papers import get_exam_history
 
     return {"history": get_exam_history(get_db(), limit=max(1, min(50, limit)))}

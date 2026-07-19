@@ -8,21 +8,23 @@
   5. 返回预览列表 → 前端逐题可改 → 确认后入库（可选同时组成档案卷）
 
 设计取舍：
-  * 扫描版 PDF（纯图片）提不出文本——如实报错，不做 OCR。
+  * 扫描版 PDF（纯图片）提不出文本时，自动走 vision OCR（每页转图片 → 视觉模型识别）。
   * AI 增强失败/离线时退回纯规则结果，导入功能永远可用。
   * 入库前按规范化题干查重（同 ai_generate 口径），重复的标记 skip 不入库。
 """
 
 from __future__ import annotations
 
+import base64
+import io
 import json
 import re
 from typing import Any
 
-from apex_db import Database
+from apex_db import Database, infer_question_type
 from apex_logger import get_logger
 
-from .util import safe_call
+from .util import safe_call, sanitize_latex_content, sanitize_math_text
 
 _logger = get_logger("apex.doc_import")
 
@@ -47,11 +49,14 @@ def extract_text(filename: str, data: bytes) -> str:
                 continue
         raise ValueError("文本编码无法识别（请用 UTF-8 或 GBK 保存）")
     if name.endswith(".docx"):
-        import io
+        # 优先 pandoc（若已安装）：Word 里的 OMML 公式转成 LaTeX（$...$），
+        # 与题库/KaTeX 渲染完全同构；未安装则 python-docx + OMML 文本线性化兜底
+        # （公式字符不丢，只是缺 LaTeX 结构）。云端运行环境建议预装 pandoc。
+        text = _docx_via_pandoc(data)
+        if text is not None:
+            return text
         try:
-            import docx
-            document = docx.Document(io.BytesIO(data))
-            return "\n".join(p.text for p in document.paragraphs)
+            return _docx_via_python_docx(data)
         except Exception as exc:  # noqa: BLE001
             raise ValueError(f"Word 文档解析失败：{exc}")
     if name.endswith(".pdf"):
@@ -63,10 +68,156 @@ def extract_text(filename: str, data: bytes) -> str:
             text = "\n".join(pages).strip()
         except Exception as exc:  # noqa: BLE001
             raise ValueError(f"PDF 解析失败：{exc}")
-        if len(text) < 30:
-            raise ValueError("这份 PDF 提取不到文字（可能是扫描版/图片型），请转成文本或用 Word/粘贴文本导入")
+        if len(text) < 50:
+            # 文本型 PDF 抽取失败或过短，标记为可能需要 vision OCR
+            # 调用方可以使用 extract_text_with_vision_fallback() 自动回退
+            raise ValueError("SCANNED_PDF")
         return text
     raise ValueError("仅支持 txt / md / docx / pdf 或直接粘贴文本")
+
+
+def _docx_via_pandoc(data: bytes) -> str | None:
+    """用 pandoc 把 docx 转 markdown（OMML 公式 → $LaTeX$）。
+
+    pandoc 未安装 / 转换失败一律返回 None（调用方走 python-docx 兜底），
+    绝不让可选依赖挡住导入功能。
+    """
+    import shutil
+    import subprocess
+    import tempfile
+
+    if not shutil.which("pandoc"):
+        return None
+    try:
+        # docx 是 zip 容器，pandoc 需要可 seek 的文件而非 stdin
+        with tempfile.NamedTemporaryFile(suffix=".docx") as tf:
+            tf.write(data)
+            tf.flush()
+            out = subprocess.run(
+                ["pandoc", "-f", "docx", "-t", "markdown", "--wrap=none", tf.name],
+                capture_output=True, timeout=60,
+            )
+        if out.returncode != 0:
+            _logger.warning("pandoc 转换失败（回退 python-docx）：%s",
+                            out.stderr.decode("utf-8", "replace")[:200])
+            return None
+        text = out.stdout.decode("utf-8", "replace").strip()
+        return text or None
+    except Exception as exc:  # noqa: BLE001
+        _logger.warning("pandoc 调用异常（回退 python-docx）：%s", exc)
+        return None
+
+
+# WordprocessingML 与 OMML 命名空间里的文本节点
+_DOCX_TEXT_TAGS = (
+    "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}t",
+    "{http://schemas.openxmlformats.org/officeDocument/2006/math}t",
+)
+
+
+def _docx_via_python_docx(data: bytes) -> str:
+    """python-docx 兜底提取：按文档序同时收集正文与 OMML 公式文本。
+
+    ``paragraph.text`` 会**整段丢掉数学公式**（OMML 不在 w:t 里）——对数学
+    题库这是致命的。这里改为遍历段落 XML，把 w:t（正文）与 m:t（公式字符）
+    按出现顺序拼接，公式至少以线性文本形式保留（如 x²+1）。
+    """
+    import io
+
+    import docx
+
+    document = docx.Document(io.BytesIO(data))
+    lines: list[str] = []
+    for p in document.paragraphs:
+        parts = [node.text or "" for node in p._p.iter() if node.tag in _DOCX_TEXT_TAGS]  # noqa: SLF001
+        lines.append("".join(parts))
+    # 表格里的题目也别丢（常见：选择题选项排表格）
+    for table in document.tables:
+        for row in table.rows:
+            cells = []
+            for cell in row.cells:
+                cell_parts = [node.text or "" for node in cell._tc.iter() if node.tag in _DOCX_TEXT_TAGS]  # noqa: SLF001
+                cells.append("".join(cell_parts).strip())
+            if any(cells):
+                lines.append("  ".join(c for c in cells if c))
+    return "\n".join(lines)
+
+
+def extract_text_with_vision_fallback(filename: str, data: bytes) -> str:
+    """提取文本；扫描版 PDF 自动走 vision OCR（每页转图 → 视觉模型识别）。
+
+    调用方（API 层）应用此函数替代 extract_text()，对调用方透明。
+    pdf2image 需要系统安装 poppler（代码中做 graceful fallback）。
+    """
+    try:
+        return extract_text(filename, data)
+    except ValueError as exc:
+        if str(exc) != "SCANNED_PDF" or not (filename or "").lower().endswith(".pdf"):
+            raise  # 非扫描版 PDF 的其他错误，原样抛出
+        _logger.info("PDF 文本抽取不足，尝试 vision OCR 回退")
+        return _vision_ocr_pdf(data)
+
+
+def _vision_ocr_pdf(data: bytes) -> str:
+    """将 PDF 每页转为图片，逐页调用 vision OCR，合并文本。"""
+    try:
+        from pdf2image import convert_from_bytes
+    except ImportError:
+        raise ValueError(
+            "扫描版 PDF 需要安装 pdf2image 库（pip install pdf2image）"
+            "及系统依赖 poppler（macOS: brew install poppler）"
+        )
+    try:
+        from .cockpit import get_airouter
+        router = get_airouter()
+        if not router.vision_ready:
+            raise ValueError(
+                "扫描版 PDF 需要视觉模型支持：请在设置页配置视觉供应商"
+                "（智谱 GLM-4V-Flash 免费）"
+            )
+    except Exception as exc:  # noqa: BLE001
+        raise ValueError(f"视觉 OCR 初始化失败：{exc}")
+
+    try:
+        images = convert_from_bytes(data, first_page=1, last_page=40, dpi=200)
+    except Exception as exc:
+        raise ValueError(f"PDF 转图片失败（可能缺少 poppler）：{exc}")
+
+    if not images:
+        raise ValueError("PDF 无有效页面")
+
+    ocr_prompt = (
+        "请精确识别图片中的所有文字，逐字转写，保持原始排版与分段。"
+        "所有数学内容一律用 LaTeX（行内 $...$，独立 $$...$$），"
+        "连单个变量/指数/分数/根号/区间也要包进 $...$。"
+        "完整保留中文标点（，。、；：？（））和公式内符号，一个都不要丢或改写；"
+        "看不清的字用 □ 占位，不要跳过。"
+        "只输出识别到的文字，不要加任何解释、注释或 ``` 代码围栏。"
+    )
+
+    pages_text: list[str] = []
+    for i, img in enumerate(images):
+        buf = io.BytesIO()
+        img.save(buf, format="JPEG", quality=85)
+        img_b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+        try:
+            page_text = router.complete_vision(
+                img_b64, ocr_prompt, mime="image/jpeg", timeout=90
+            )
+            cleaned = sanitize_math_text(page_text or "")
+            if cleaned:
+                pages_text.append(cleaned)
+                _logger.info("PDF vision OCR 第 %d 页成功（%d 字符）", i + 1, len(cleaned))
+            else:
+                _logger.warning("PDF vision OCR 第 %d 页返回为空", i + 1)
+        except Exception as exc:  # noqa: BLE001
+            _logger.warning("PDF vision OCR 第 %d 页失败：%s", i + 1, exc)
+            # 继续处理其他页，不中断
+
+    merged = "\n\n".join(pages_text).strip()
+    if len(merged) < 20:
+        raise ValueError("视觉 OCR 未能识别出足够内容，请检查 PDF 清晰度")
+    return merged
 
 
 def _split_options(content: str) -> tuple[str, list[dict[str, str]]]:
@@ -113,8 +264,9 @@ def _rule_parse(text: str) -> list[dict[str, Any]]:
         if raw.options:
             content = content + "\n" + "\n".join(raw.options)
         content, options = _split_options(content)
+        content = sanitize_latex_content(content)  # 修坏 LaTeX，避免入库后前端"乱码"
 
-        answer = (raw.answer or "").strip()
+        answer = sanitize_latex_content((raw.answer or "").strip())
         ans_letters = answer.upper().replace(" ", "").replace(",", "")
         if options and _ANSWER_LETTERS_RE.match(ans_letters):
             qtype = "single_choice" if len(set(ans_letters)) == 1 else "multi_choice"
@@ -122,7 +274,7 @@ def _rule_parse(text: str) -> list[dict[str, Any]]:
         elif options:
             qtype = "single_choice"   # 有选项但答案不是字母：留给 AI/人工修
         else:
-            qtype = "fill"
+            qtype = infer_question_type(content, answer)  # 无选项：证明/多问大题推断为 solution
         items.append({
             "content": content,
             "answer": answer,
@@ -140,7 +292,7 @@ def _rule_parse(text: str) -> list[dict[str, Any]]:
 def _item_warnings(content: str, answer: str, qtype: str, options: list) -> list[str]:
     w = []
     if not answer:
-        w.append("缺答案")
+        w.append("缺答案（入库后 AI 自动解题补全）")
     if qtype in ("single_choice", "multi_choice"):
         keys = {o["key"] for o in options}
         letters = {c for c in answer.upper() if c.isalpha()}
@@ -180,7 +332,7 @@ def _ai_enrich(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
         reply, _reasoning = router._complete(  # noqa: SLF001
             decision, prompt,
             system="你是数学教研员，只输出 JSON，不要解释。",
-            temperature=0.2, timeout=300,
+            temperature=0.2, timeout=150,
         )
         m = re.search(r"\[[\s\S]*\]", reply or "")
         if not m:
@@ -223,70 +375,161 @@ def _ai_enrich(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
         return items
 
 
+_AI_SPLIT_MAX_CHARS = 15000
+
+
+def _ai_split_questions(text: str) -> list[dict[str, Any]]:
+    """规则切不出题时的 AI 兜底切题：整段文本 → 结构化题目数组。
+
+    面向"没有规范编号 / 从 PDF 粘出来排版稀碎"的真实文档——这是「导入老是
+    失败（没识别出题目）」的最大来源。答案文档里没有就留空，绝不让模型编造，
+    交给入库后的 AI 补答案后台任务（answer_gen）统一解决。
+    """
+    try:
+        from .cockpit import get_airouter
+        router = get_airouter()
+        decision = router.decide(3, task_type="doc")
+        if not decision.usable:
+            return []
+        clipped = text[:_AI_SPLIT_MAX_CHARS]
+        prompt = f"""下面是一份高中数学题目文档（可能没有规范编号、排版混乱）。请把它切分成独立的题目，输出 JSON 数组：
+[{{"content": "完整题干（数学式一律 LaTeX，行内 $...$）", "answer": "答案", "question_type": "fill/single_choice/multi_choice/solution", "options": [{{"key": "A", "text": "..."}}]}}]
+要求：
+- 忠实抄录题干，不改写不省略；选择题的选项拆进 options，题干里不留选项行
+- 文档里明确给出答案/解析才填 answer，没有就填空字符串——绝不自己解题编造答案
+- 页眉、卷头说明、标题等非题目内容一律丢弃
+只输出 JSON 数组，不要解释。
+
+{clipped}"""
+        reply, _reasoning = router._complete(  # noqa: SLF001
+            decision, prompt,
+            system="你是试卷录入员，只输出 JSON，不要解释。",
+            temperature=0.1, timeout=180,
+        )
+        m = re.search(r"\[[\s\S]*\]", reply or "")
+        if not m:
+            return []
+        from .ai_generate import tolerant_json_loads
+        arr = tolerant_json_loads(m.group(0))
+        if not isinstance(arr, list):
+            return []
+        items: list[dict[str, Any]] = []
+        for raw in arr[:MAX_QUESTIONS_PER_IMPORT]:
+            if not isinstance(raw, dict):
+                continue
+            content = sanitize_latex_content(str(raw.get("content") or "").strip())
+            if len(content) < 8:
+                continue
+            options: list[dict[str, str]] = []
+            for o in (raw.get("options") or []):
+                if isinstance(o, dict) and o.get("key") and str(o.get("text") or "").strip():
+                    options.append({"key": str(o["key"]).strip().upper()[:1],
+                                    "text": sanitize_latex_content(str(o["text"]).strip())})
+            answer = sanitize_latex_content(str(raw.get("answer") or "").strip())
+            qtype = str(raw.get("question_type") or "").strip()
+            if qtype not in ("fill", "single_choice", "multi_choice", "solution"):
+                qtype = infer_question_type(content, answer, options)
+            if qtype in ("single_choice", "multi_choice") and len(options) < 2:
+                qtype = infer_question_type(content, answer)
+                options = []
+            items.append({
+                "content": content, "answer": answer, "question_type": qtype,
+                "options": options,
+                "category": str(raw.get("category") or "").strip()[:20],
+                "sub_category": "", "difficulty": 0.5, "solution": "",
+                "warnings": _item_warnings(content, answer, qtype, options),
+            })
+        return items
+    except Exception as exc:  # noqa: BLE001
+        _logger.warning("AI 兜底切题失败：%s", exc)
+        return []
+
+
 def parse_document(text: str, *, use_ai: bool = True) -> dict[str, Any]:
-    """解析文本为题目预览列表。"""
+    """解析文本为题目预览列表。规则解析 → （切不出时）AI 兜底切题 → AI 结构化增强。"""
     text = (text or "").strip()
     if len(text) < 20:
         return {"items": [], "ai_enriched": False, "reason": "文本太短，没有可解析的题目"}
     items = _rule_parse(text)
+    ai_parsed = False
+    if not items and use_ai:
+        items = _ai_split_questions(text)
+        ai_parsed = bool(items)
     if not items:
         return {"items": [], "ai_enriched": False,
-                "reason": "没识别出题目。建议：每题以「1.」「第1题」等编号开头，答案行用「答案：」或【答案】标注"}
+                "reason": ("没识别出题目。建议：每题以「1.」「第1题」等编号开头，答案行用「答案：」或【答案】标注"
+                           + ("；也可在设置页配好 AI 后重试（AI 可识别无编号的乱排版文档）" if not use_ai else "，AI 兜底切题也未能识别"))}
     enriched = False
     if use_ai:
         before = json.dumps(items, ensure_ascii=False)
         items = _ai_enrich(items)
         enriched = json.dumps(items, ensure_ascii=False) != before
-    return {"items": items, "ai_enriched": enriched, "count": len(items)}
-
-
-def _norm_content(text: str) -> str:
-    return re.sub(r"[\s，。；：、,.;:$\\{}()（）\[\]]", "", (text or "")).lower()[:120]
+    return {"items": items, "ai_enriched": enriched, "ai_parsed": ai_parsed, "count": len(items)}
 
 
 def commit_import(
     main_db: Database, items: list[dict[str, Any]], *,
     paper: dict[str, Any] | None = None, source: str = "doc_import",
 ) -> dict[str, Any]:
-    """把（前端确认过的）题目入库；paper 非空时同时组成档案卷。
+    """把（前端确认后的）题目入库；paper 非空时同时组成档案卷。
 
-    返回 {ok, created, skipped, question_ids, paper_id?}。
-    重复题（规范化题干已存在）跳过，不算失败。
+    返回 {ok, created, skipped, question_ids, paper_id?, dedup_mode, missing_figures,
+    answers_pending, answers_pending_ids}。
+    重复题跳过，不算失败。查重三级（v6.2）：
+      规范化题干精确一致 → Embedding 语义相似度 ≥ 0.95（本地模型可用时）
+      → difflib 文本相似度 ≥ 0.9 兜底。
+
+    v8.1 纯题目导入：**缺答案的题不再被跳过**（此前"纯题目文档"会全军覆没，
+    报"全部题目被跳过"——用户眼里就是导入永远失败）。无答案题照常入库，
+    id 收进 answers_pending_ids，由 API 层触发 AI 补答案后台任务；补全前
+    这些题被出题池门禁（practice.figure_filter_sql）排除，学生拿不到。
+    入库路径的配图生成只走零成本快路径（allow_ai=False）——AI 配图一题最坏
+    几分钟，同步跑会把整个入库请求拖到前端超时，"入库失败"实为超时假象。
     """
     from apex_db.crud import questions as questions_crud
     from apex_db.crud import solutions as solutions_crud
     from apex_db.models import Question, Solution
 
-    existing = {
-        _norm_content(r["content"])
-        for r in safe_call(lambda: main_db.query_all(
-            "SELECT content FROM questions ORDER BY id DESC LIMIT 3000"), [])
-    }
+    from .dedup import SemanticDeduper
+    from .practice import needs_figure
+
+    deduper = safe_call(lambda: SemanticDeduper(main_db), None)
 
     created_ids: list[int] = []
     paper_items: list[dict[str, Any]] = []
     skipped = 0
+    dup_reasons: list[str] = []
+    missing_figures = 0  # 统计缺图题数量
+    answers_pending_ids: list[int] = []  # 无答案入库、等待 AI 补答案的题
+
     for it in items[:MAX_QUESTIONS_PER_IMPORT]:
         content = str(it.get("content") or "").strip()
         answer = str(it.get("answer") or "").strip()
-        if len(content) < 8 or not answer:
+        if len(content) < 8:
             skipped += 1
             continue
-        norm = _norm_content(content)
-        if norm in existing:
-            skipped += 1
-            continue
+        if deduper is not None:
+            is_dup, why = safe_call(lambda c=content: deduper.is_duplicate(c), (False, ""))
+            if is_dup:
+                skipped += 1
+                dup_reasons.append(f"{content[:24]}…（{why}）")
+                continue
         qtype = str(it.get("question_type") or "fill")
         if qtype not in ("fill", "single_choice", "multi_choice", "solution"):
             qtype = "fill"
         options = it.get("options") or []
         if qtype in ("single_choice", "multi_choice"):
             keys = {str(o.get("key", "")).upper() for o in options if isinstance(o, dict)}
-            letters = {c for c in answer.upper() if c.isalpha()}
-            if len(options) < 2 or not letters or not letters <= keys:
+            if len(options) < 2:
                 skipped += 1
                 continue
-            answer = "".join(sorted(letters))
+            if answer:
+                # 有答案才校验字母↔选项匹配；无答案照常入库交给 AI 解题
+                letters = {c for c in answer.upper() if c.isalpha()}
+                if not letters or not letters <= keys:
+                    skipped += 1
+                    continue
+                answer = "".join(sorted(letters))
         else:
             options = []
         try:
@@ -301,13 +544,22 @@ def commit_import(
             question_type=qtype,
             options=json.dumps(options, ensure_ascii=False),
         ))
+        if not answer:
+            answers_pending_ids.append(qid)
+
+        # 配图只走零成本快路径（函数图象规则绘图 / 立体几何闭式求解）——
+        # AI 配图路径同步跑会拖垮入库请求，缺图题由后台批量任务补
         from .courses import auto_generate_question_figure
-        auto_generate_question_figure(main_db, qid, content)
+        figure_success = auto_generate_question_figure(main_db, qid, content, allow_ai=False)
+        if not figure_success and needs_figure(content):
+            missing_figures += 1
+        
         solution_text = str(it.get("solution") or "").strip()
         if solution_text:
             safe_call(lambda q=qid, s=solution_text: solutions_crud.create(main_db, Solution(
                 question_id=q, method_name="文档解析", content=s, is_optimal=True)), None)
-        existing.add(norm)
+        if deduper is not None:
+            safe_call(lambda c=content, q=qid: deduper.register(c, q), None)
         created_ids.append(qid)
         paper_items.append({
             "question_id": qid,
@@ -318,7 +570,13 @@ def commit_import(
         })
 
     result: dict[str, Any] = {"ok": bool(created_ids), "created": len(created_ids),
-                              "skipped": skipped, "question_ids": created_ids}
+                              "skipped": skipped, "question_ids": created_ids,
+                              "missing_figures": missing_figures,  # 新增：缺图题统计
+                              "answers_pending": len(answers_pending_ids),
+                              "answers_pending_ids": answers_pending_ids,
+                              "dedup_mode": ("semantic" if deduper is not None and deduper.semantic_ready
+                                             else "text"),
+                              "duplicates": dup_reasons[:20]}
     if paper and created_ids:
         from .exam_papers import create_paper
         try:
@@ -334,5 +592,5 @@ def commit_import(
         except ValueError as exc:
             result["paper_error"] = str(exc)
     if not created_ids and not result.get("reason"):
-        result["reason"] = "全部题目被跳过（缺答案/与库内重复/选择题答案与选项不匹配）"
+        result["reason"] = "全部题目被跳过（题干过短/与库内重复/选择题选项不足或答案与选项不匹配）"
     return result

@@ -25,7 +25,14 @@ from ._backend import (
     get_curve_color,
     plt,
 )
-from .auto_plot import auto_plot, can_auto_plot, extract_function_expr
+from .auto_plot import (
+    auto_plot,
+    can_auto_plot,
+    extract_function_expr,
+    figure_json_for,
+    normalize_math_text,
+    recognize,
+)
 from .exceptions import (
     GraphicsError,
     PlotError,
@@ -36,16 +43,20 @@ from .function_plot import (
     plot_function,
     plot_functions,
     plot_implicit,
+    plot_parametric,
     plot_piecewise,
+    plot_polar,
 )
 from .geometry_plot import (
     plot_circle,
     plot_ellipse,
+    plot_hyperbola,
     plot_line,
     plot_parabola,
     plot_triangle,
     plot_vectors,
 )
+from .spec_plot import plot_spec
 from .models import (
     Asymptote,
     KeyPoint,
@@ -69,6 +80,8 @@ from .stats_plot import (
     histogram,
     line_chart,
     pie_chart,
+    plot_binomial_distribution,
+    plot_normal_distribution,
     scatter_plot,
 )
 
@@ -96,14 +109,19 @@ __all__ = [
     "plot_function",
     "plot_functions",
     "plot_implicit",
+    "plot_parametric",
     "plot_piecewise",
+    "plot_polar",
     # 几何绘图
     "plot_triangle",
     "plot_circle",
     "plot_ellipse",
+    "plot_hyperbola",
     "plot_parabola",
     "plot_line",
     "plot_vectors",
+    # 结构化规格渲染（立体/平面几何真题级配图）
+    "plot_spec",
     # 立体几何
     "plot_cuboid",
     "plot_cylinder",
@@ -117,11 +135,16 @@ __all__ = [
     "histogram",
     "line_chart",
     "pie_chart",
+    "plot_normal_distribution",
+    "plot_binomial_distribution",
     "scatter_plot",
     # 自动绘图
     "auto_plot",
     "can_auto_plot",
     "extract_function_expr",
+    "figure_json_for",
+    "normalize_math_text",
+    "recognize",
     # 渲染
     "to_png",
     "to_svg",
@@ -129,4 +152,4 @@ __all__ = [
     "close_all",
 ]
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"

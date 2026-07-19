@@ -3,9 +3,9 @@ function render_mock_exam() {
 <div style="max-width:900px;margin:0 auto">
   <div class="card" style="padding:.6rem 1rem;margin-bottom:1rem">
     <div class="flex gap-2">
-      <button class="btn btn-ghost btn-sm" id="exam-tab-sim" onclick="switchExamTab('sim')">📄 智能模拟卷</button>
-      <button class="btn btn-ghost btn-sm" id="exam-tab-papers" onclick="switchExamTab('papers')">🗂 真题档案</button>
-      <button class="btn btn-ghost btn-sm" id="exam-tab-history" onclick="switchExamTab('history')">📈 历史成绩</button>
+      <button class="btn btn-ghost btn-sm" id="exam-tab-sim" onclick="switchExamTab('sim')">智能模拟卷</button>
+      <button class="btn btn-ghost btn-sm" id="exam-tab-papers" onclick="switchExamTab('papers')">真题档案</button>
+      <button class="btn btn-ghost btn-sm" id="exam-tab-history" onclick="switchExamTab('history')">历史成绩</button>
     </div>
   </div>
   <div id="exam-tab-content"></div>
@@ -27,33 +27,32 @@ function switchExamTab(tab) {
   $('exam-result').classList.add('hidden');
   if (tab === 'history') {
     el.innerHTML = `<div class="card card-enter" style="padding:1.25rem">
-      <div class="section-title">📈 历史成绩单</div>
+      <div class="section-title">历史成绩单</div>
       <div id="exam-history-list"><div class="skeleton skeleton-block" style="height:60px"></div></div>
     </div>`;
     loadExamHistory();
   } else if (tab === 'sim') {
     el.innerHTML = html`
-  <div class="card card-enter" style="padding:2rem;text-align:center;background:linear-gradient(135deg,rgba(99,102,241,.1),rgba(236,72,153,.06))">
-    <div style="font-size:2rem;margin-bottom:.5rem">📄</div>
+  <div class="card card-enter" style="padding:2rem;text-align:center">
     <h2 style="font-size:1.4rem;font-weight:700;margin-bottom:.5rem">高考数学模拟卷</h2>
     <p style="font-size:.8rem;color:var(--text-muted);margin-bottom:1.5rem">按 2024 起新高考结构智能组卷 · 满分 150 · 全程 120 分钟计时</p>
     <div class="flex gap-3 justify-center flex-wrap" style="margin-bottom:1.5rem">
       <div class="tag" style="background:rgba(99,102,241,.1);color:#818cf8">单选 × 8 (40分)</div>
-      <div class="tag" style="background:rgba(139,92,246,.1);color:#a78bfa">多选 × 3 (18分)</div>
-      <div class="tag" style="background:rgba(236,72,153,.1);color:#ec4899">填空 × 3 (15分)</div>
-      <div class="tag" style="background:rgba(245,158,11,.1);color:#f59e0b">解答 × 5 (77分)</div>
+      <div class="tag" style="background:rgba(157,140,255,.1);color:#a78bfa">多选 × 3 (18分)</div>
+      <div class="tag" style="background:rgba(157,140,255,.1);color:#ec4899">填空 × 3 (15分)</div>
+      <div class="tag" style="background:rgba(217,161,63,.1);color:#f59e0b">解答 × 5 (77分)</div>
     </div>
     <p style="font-size:.68rem;color:var(--text-muted);margin-bottom:1rem">题库中选择题不足时自动以填空题补位，结构标签保持不变</p>
-    <button class="btn btn-primary btn-lg" onclick="generateExam()">🚀 生成并开始考试</button>
+    <button class="btn btn-primary btn-lg" onclick="generateExam()">生成并开始考试</button>
   </div>`;
   } else {
     el.innerHTML = html`
   <div class="card card-enter" style="padding:1.25rem">
     <div class="section-title" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:.5rem">
-      <span>🗂 真题档案</span>
+      <span>真题档案</span>
       <span class="admin-only flex gap-2" style="display:none">
-        <button class="btn btn-ghost btn-sm" onclick="importPaperDialog()">📥 导入试卷 JSON</button>
-        <button class="btn btn-ghost btn-sm" onclick="createSamplePaper()">✨ 生成示例卷</button>
+        <button class="btn btn-ghost btn-sm" onclick="importPaperDialog()">导入试卷 JSON</button>
+        <button class="btn btn-ghost btn-sm" onclick="createSamplePaper()">生成示例卷</button>
       </span>
     </div>
     <p style="font-size:.7rem;color:var(--text-muted);margin-bottom:.75rem">历年真题由管理员导入（题库管理页可勾选组卷）。做卷走完整考试流程，成绩计入分数预测。</p>
@@ -160,7 +159,7 @@ async function createSamplePaper() {
   showToast('正在生成示例卷…');
   try {
     const r = await api('/exam/papers/sample', { method: 'POST' });
-    showToast(r.created ? '✅ 示例卷已生成（含 11 道选择题样题）' : '示例卷已存在', 'success');
+    showToast(r.created ? '示例卷已生成（含 11 道选择题样题）' : '示例卷已存在', 'success');
     loadPapers();
   } catch (e) { showToast('生成失败: ' + e.message, 'error'); }
 }
@@ -180,8 +179,8 @@ function importPaperDialog() {
   };
   overlay.innerHTML = `<div class="card" style="width:100%;max-width:640px;max-height:85vh;display:flex;flex-direction:column;padding:0;overflow:hidden">
     <div style="padding:.9rem 1.1rem;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center">
-      <span style="font-weight:700;font-size:.9rem">📥 导入试卷 JSON</span>
-      <button class="btn btn-ghost btn-sm" onclick="$('paper-import-overlay').remove()">✕</button>
+      <span style="font-weight:700;font-size:.9rem">导入试卷 JSON</span>
+      <button class="btn btn-ghost btn-sm" onclick="$('paper-import-overlay').remove()"></button>
     </div>
     <div style="padding:1rem 1.1rem;overflow-y:auto;flex:1">
       <p style="font-size:.7rem;color:var(--text-muted);margin-bottom:.5rem">粘贴整卷 JSON（题目会建入题库并组成试卷）。格式示例已预填，可直接改。</p>
@@ -201,7 +200,7 @@ async function submitPaperImport() {
   catch (e) { errEl.textContent = 'JSON 解析失败：' + e.message; return; }
   try {
     const r = await api('/exam/papers/import', { method: 'POST', body: JSON.stringify(payload) });
-    showToast(`✅ 已导入 ${r.question_count} 题`, 'success');
+    showToast(`已导入 ${r.question_count} 题`, 'success');
     $('paper-import-overlay').remove();
     loadPapers();
   } catch (e) { errEl.textContent = '导入失败：' + e.message; }
@@ -228,7 +227,7 @@ function renderExamBody(data) {
   let html_str = `<div style="position:sticky;top:0;z-index:10;background:var(--surface);padding:.6rem 1rem;border:1px solid var(--border);border-radius:var(--radius);display:flex;align-items:center;justify-content:space-between;margin-bottom:1rem;gap:.5rem;flex-wrap:wrap">
     <span style="font-size:.8rem;color:var(--text-muted)">${data.paper ? `<b>${esc(data.paper.title)}</b> · ` : ''}满分 <strong>${Math.round(data.total_score)}</strong> 分 · ${data.duration_minutes} 分钟</span>
     <span id="exam-countdown" style="font-size:1.1rem;font-weight:700;color:var(--error);font-variant-numeric:tabular-nums">--:--</span>
-    <button class="btn btn-primary btn-sm" onclick="submitExam()">📤 交卷</button>
+    <button class="btn btn-primary btn-sm" onclick="submitExam()">交卷</button>
   </div>`;
 
   data.sections.forEach((sec, si) => {
@@ -239,6 +238,7 @@ function renderExamBody(data) {
       const isChoice = q.question_type === 'single_choice' || q.question_type === 'multi_choice';
       html_str += `<div style="margin-bottom:1.25rem;padding-bottom:1.25rem;border-bottom:1px solid var(--border)">
         <div style="font-size:.72rem;color:var(--text-muted);margin-bottom:.4rem">第 ${qNum} 题（${q.score}分）· ${esc(q.category)}${q.question_type === 'multi_choice' ? ' · <span style="color:var(--violet)">多选</span>' : ''}</div>
+        ${figureBlock(q, { noOptIn: true, placeholder: false })}
         <div style="font-size:.9rem;line-height:1.85;margin-bottom:.6rem" id="exam-q-${q.id}">${esc(q.content)}</div>`;
       if (isChoice && (q.options || []).length) {
         _examChoice[q.id] = new Set();
@@ -246,7 +246,7 @@ function renderExamBody(data) {
           <div class="card exam-opt" data-key="${esc(o.key)}" onclick="examToggleChoice(${q.id},'${esc(o.key)}',${q.question_type === 'multi_choice'})"
                style="padding:.55rem .8rem;border-radius:var(--radius-sm);background:var(--surface-rise);cursor:pointer;display:flex;gap:.6rem;align-items:baseline;border:1.5px solid var(--border)">
             <b style="font-size:.8rem;flex-shrink:0">${esc(o.key)}.</b>
-            <span style="font-size:.85rem;line-height:1.6" id="exam-opt-txt-${q.id}-${esc(o.key)}">${o.text}</span>
+            <span style="font-size:.85rem;line-height:1.6" id="exam-opt-txt-${q.id}-${esc(o.key)}">${esc(o.text)}</span>
           </div>`).join('') + '</div>';
       } else {
         html_str += `<textarea id="exam-a-${q.id}" data-math-kb="exam-a-${q.id}" rows="2" placeholder="写下答案..." style="font-size:.82rem"></textarea>`;
@@ -277,7 +277,7 @@ function examToggleChoice(qid, key, isMulti) {
   wrap.querySelectorAll('.exam-opt').forEach(el => {
     const on = sel.has(el.dataset.key);
     el.style.borderColor = on ? 'var(--blue)' : 'var(--border)';
-    el.style.background = on ? 'rgba(59,130,246,.08)' : 'var(--surface-rise)';
+    el.style.background = on ? 'rgba(91,141,239,.08)' : 'var(--surface-rise)';
   });
 }
 
@@ -316,7 +316,7 @@ function renderExamResult(res) {
   let rows = (res.results||[]).map(r => `<tr>
     <td style="font-size:.72rem;max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(r.content||'')}…</td>
     <td style="font-size:.65rem;color:var(--text-muted);text-align:center">${esc(r.section||'')}</td>
-    <td style="text-align:center">${r.correct?'✅':(r.earned>0?'◑':'❌')}</td>
+    <td style="text-align:center">${r.correct?'':(r.earned>0?'◑':'')}</td>
     <td style="font-size:.7rem;color:var(--text-muted)">${esc(r.user_answer||'(未作答)')}</td>
     <td style="font-size:.7rem;color:var(--success)">${esc(r.standard_answer||'')}</td>
     <td style="text-align:center;font-weight:600">${r.earned}/${r.max}</td>
@@ -324,7 +324,7 @@ function renderExamResult(res) {
   const weakSections = res.weak_sections || [];
   const weakHtml = weakSections.length
     ? `<div class="flex gap-2 flex-wrap justify-center mb-4">${weakSections.map(w =>
-        `<span class="tag" style="background:${w.wrong_count ? 'rgba(239,68,68,.1)' : 'rgba(16,185,129,.1)'};color:${w.wrong_count ? 'var(--error)' : 'var(--success)'}">${esc(w.section)} ${Math.round(w.earned)}/${Math.round(w.possible)} 分${w.wrong_count ? ` · 失分 ${w.wrong_count} 题` : ' · 全对'}</span>`).join('')}</div>`
+        `<span class="tag" style="background:${w.wrong_count ? 'rgba(224,112,112,.1)' : 'rgba(69,179,132,.1)'};color:${w.wrong_count ? 'var(--error)' : 'var(--success)'}">${esc(w.section)} ${Math.round(w.earned)}/${Math.round(w.possible)} 分${w.wrong_count ? ` · 失分 ${w.wrong_count} 题` : ' · 全对'}</span>`).join('')}</div>`
     : '';
   $('exam-result').classList.remove('hidden');
   $('exam-result').innerHTML = html`
@@ -341,7 +341,7 @@ function renderExamResult(res) {
     <tbody>${rows}</tbody>
   </table></div>
   <div class="flex gap-2 justify-center mt-4">
-    <button class="btn btn-primary" onclick="render_mock_exam()">🔄 返回考试中心</button>
+    <button class="btn btn-primary" onclick="render_mock_exam()">返回考试中心</button>
     <button class="btn btn-ghost btn-sm" onclick="nav('mistakes')">查看错题本</button>
     <button class="btn btn-ghost btn-sm" onclick="nav('report')">看学习报告</button>
   </div>
@@ -350,6 +350,6 @@ function renderExamResult(res) {
 }
 
 // ═══════════════════════════════════════════════════════════════
-// 🗂 题库管理（仅管理员）：浏览题库、为题目上传精确配图
+// 题库管理（仅管理员）：浏览题库、为题目上传精确配图
 // 自动画图已弃用：启发式解析题干经常把符号标错位置，错图比无图更害人
 // ═══════════════════════════════════════════════════════════════

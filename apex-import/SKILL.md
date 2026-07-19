@@ -25,4 +25,4 @@ description: Project Apex 文档导入解析。从 Word(.docx)/文本/Markdown �
 
 - 官方 Markdown：YAML front matter（分类/难度/标签/来源）+ `## 题目/答案/解析/方法X`。
 - 文本题号支持 1./①/一、；选项 A.B.C.D；答案/解析支持【答案】或 `## 答案` 等标记。
-- 导入去重委托 apex-library（文本+数学双重）；历史/回滚记录存于 system_config。
+- 导入去重基于文本+数学双重校验；历史/回滚记录存于 system_config。

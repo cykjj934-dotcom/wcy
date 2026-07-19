@@ -11,7 +11,7 @@
 **Project Apex** 是一款**完全本地化部署的高中数学学习平台**，专为中国高考备考设计。
 
 - **前端**：原生 JS SPA（单文件 `index.html`，~278KB，5281 行），无构建工具，无框架依赖
-- **后端**：FastAPI + SQLite（WAL 模式），25 个业务模块的微服务化 monorepo
+- **后端**：FastAPI + SQLite（WAL 模式），20 个业务模块的微服务化 monorepo
 - **AI 推理**：**零外部 API 依赖**，全部走本地 Ollama，主力模型 `qwen2.5-math:7b`，降级链 `deepseek-r1:8b → gemma2:9b`
 - **部署**：单台 macOS/Linux 服务器（推荐 RTX 4090 24GB），也可 Docker 容器化
 
@@ -19,18 +19,18 @@
 
 | 功能域 | 模块 | 状态 |
 |--------|------|------|
-| 题库系统 | apex-library, apex-import, apex-variant | ✅ 已实现 |
+| 题库系统 | apex-import, apex-variant | ✅ 已实现 |
 | 智能判题 | apex-math (SymPy), apex-web/core/grade.py | ✅ 已实现 |
 | AI 批改 | apex-ollama, apex-web/core/cockpit.py | ✅ 已实现 |
 | 间隔重复 | apex-fsrs, apex-review-scheduler | ✅ 已实现 |
 | 自适应学习 | apex-adaptive (IRT+BKT) | ✅ 已实现 |
-| 知识图谱 | apex-graph, apex-links, apex-tags | ✅ 已实现 |
+| 知识图谱 | apex-graph | ✅ 已实现 |
 | 错题本 | apex-mistakes | ✅ 已实现 |
 | 视频课程 | apex-web/core/courses.py | ✅ 已实现 |
 | 模拟考试 | apex-web/core/exam_papers.py | ✅ 已实现 |
 | 学习报告 | apex-web/core/report.py | ✅ 已实现 |
 | 游戏化 | apex-xp, apex-achievements | ✅ 已实现 |
-| 备份还原 | apex-backup, apex-crypto | ✅ 已实现 |
+| 备份还原 | apex-crypto | ✅ 已实现 |
 
 ### 1.3 差异化竞争力
 
@@ -166,7 +166,7 @@ async def grade_solution_stream(req: AnswerRequest) -> StreamingResponse:
 
 | 子任务 | 状态 | 评估 |
 |--------|------|------|
-| 在 apex-jobqueue 中定义分步批改任务与状态机 | ⚠️ **部分完成** | 当前批改是同步阻塞（`asyncio.to_thread`），非异步队列 |
+| 分步批改任务化（原 apex-jobqueue 职责，现由 asyncio.to_thread 承担） | ⚠️ **部分完成** | 当前批改是同步阻塞（`asyncio.to_thread`），非异步队列 |
 | 在 FastAPI 增加 SSE 流式推送端点 | ✅ **已完成** | `POST /api/practice/grade-solution/stream` 已实现 |
 | 重写 grade_solution 和 free_chat 支持打字机输出 | ⚠️ **部分完成** | 流式端点已支持 token-by-token，但 `grade_solution` 同步端点和 `free_chat` 未流式化 |
 | 前端适配骨架屏和流式排版 | ❌ **未完成** | CSS 中有 `.skeleton` 类定义，但前端 JS 未实际使用 |
@@ -196,10 +196,10 @@ def free_chat(self, difficulty: int, message: str) -> dict[str, Any]:
 
 #### 2.3 推荐方案
 
-##### 2.3.1 分步批改任务化（apex-jobqueue 扩展）
+##### 2.3.1 分步批改任务化（异步化改造）
 
 ```python
-# apex-jobqueue/apex_jobqueue/types.py（新增）
+# 未来可考虑用 asyncio 任务队列替代已删除的 apex-jobqueue
 class GradeJobType(Enum):
     SOLUTION_GRADE = "solution_grade"    # 解答题 AI 批改
     STEP_CHECK = "step_check"            # 步骤等价校验
@@ -209,7 +209,7 @@ class GradeJobType(Enum):
 class GradeJobStatus(Enum):
     QUEUED = "queued"
     RUNNING = "running"
-    STREAMING = "streaming"              # 新增：正在流式输出
+    STREAMING = "streaming"              # 正在流式输出
     COMPLETED = "completed"
     FAILED = "failed"
 ```
@@ -658,4 +658,4 @@ def get_prerequisite_recommendations(db, top_n=5):
 
 ---
 
-*本报告基于对项目 25 个模块、~8700 行测试代码、19 张数据库表的深度代码审查生成。*
+*本报告基于对项目 20 个模块、~8700 行测试代码、19 张数据库表的深度代码审查生成。*

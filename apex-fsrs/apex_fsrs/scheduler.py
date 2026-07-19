@@ -115,6 +115,7 @@ class ReviewScheduler:
         updated = result.card
         next_review = now + timedelta(days=result.interval_days)
         memory_crud.upsert(self._db, MemoryState(
+            is_due=next_review <= now,
             question_id=question_id,
             stability=round(updated.stability, 6),
             difficulty=round(updated.difficulty, 6),
@@ -123,7 +124,6 @@ class ReviewScheduler:
             lapses=updated.lapses,
             last_review=_now_iso(now),
             next_review=next_review.isoformat(timespec="seconds"),
-            is_due=False,
         ))
         return result
 
@@ -171,7 +171,7 @@ class ReviewScheduler:
                         updated.lapses,
                         _now_iso(now),
                         next_review.isoformat(timespec="seconds"),
-                        False,
+                        next_review <= now,
                     ),
                 )
         return results

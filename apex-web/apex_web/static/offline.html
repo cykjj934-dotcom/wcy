@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#0B0B12" />
+  <title>离线 · Apex 数学满分引擎</title>
+  <link rel="stylesheet" href="/static/css/apex.css" />
+  <style>
+    body { min-height: 100dvh; display: grid; place-items: center; padding: 24px; }
+    .offline-card {
+      max-width: 420px; width: 100%; text-align: center;
+      background: var(--bg-card); border: 1px solid var(--border);
+      border-radius: var(--radius-xl); padding: 40px 28px;
+      box-shadow: var(--shadow-lg);
+    }
+    .offline-icon { display: inline-flex; margin-bottom: 12px; color: var(--primary); }
+    .offline-icon svg { width: 56px; height: 56px; }
+    .offline-card h1 { font-size: 22px; margin: 0 0 8px; }
+    .offline-card p { color: var(--text-muted); margin: 0 0 20px; line-height: 1.6; }
+    .offline-card .btn { width: 100%; }
+  </style>
+</head>
+<body>
+  <div class="offline-card">
+    <div class="offline-icon">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M1 1l22 22" />
+        <path d="M16.72 11.06A10.94 10.94 0 0 1 19 12.55" />
+        <path d="M5 12.55a10.94 10.94 0 0 1 5.17-2.39" />
+        <path d="M10.71 5.05A16 16 0 0 1 22.58 9" />
+        <path d="M1.42 9a15.91 15.91 0 0 1 4.7-2.88" />
+        <path d="M8.53 16.11a6 6 0 0 1 6.95 0" />
+        <line x1="12" y1="20" x2="12.01" y2="20" />
+      </svg>
+    </div>
+    <h1>当前网络不可用</h1>
+    <p>你已离线。此前访问过的页面仍可继续使用；恢复网络后，学习数据与 AI 训练舱将自动同步。</p>
+    <button class="btn btn-primary" onclick="location.reload()">重试连接</button>
+  </div>
+</body>
+</html>

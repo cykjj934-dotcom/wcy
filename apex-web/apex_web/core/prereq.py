@@ -47,6 +47,28 @@ EDGES: list[tuple[str, str]] = [
 
 _NAME_BY_KEY = {m["key"]: m["name"] for m in MODULES}
 
+# 新高考卷各模块分值占比的粗口径（0-1 相对权重，非精确分数）。
+# 用于"薄弱模块"排序：同样 60% 正确率，圆锥曲线（大题 + 客观多点）显然
+# 比复数（一道 5 分小题）更值得先补（审计 #33）。
+GAOKAO_SCORE_WEIGHT: dict[str, float] = {
+    "function": 0.95,   # 函数与导数：客观题多点开花 + 常年压轴
+    "analytic": 0.90,   # 解析几何：圆锥曲线大题 + 客观题
+    "solid": 0.80,      # 立体几何：大题 + 客观题
+    "trig": 0.80,       # 三角：解答题第一题常客 + 客观题
+    "prob": 0.80,       # 概率统计：大题 + 客观题
+    "sequence": 0.70,   # 数列：大题轮换位 + 客观题
+    "inequality": 0.55,
+    "vector": 0.50,
+    "complex": 0.35,    # 一道 5 分小题
+    "logic": 0.35,
+}
+
+
+def gaokao_weight(category: str) -> float | None:
+    """题库分类名 → 高考分值权重；无法归类返回 None（调用方给默认值）。"""
+    key = canonical_module(category)
+    return GAOKAO_SCORE_WEIGHT.get(key) if key else None
+
 
 def canonical_module(category: str) -> str | None:
     """把题库分类名归一到规范模块 key；无法归类返回 None。"""

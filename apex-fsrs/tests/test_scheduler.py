@@ -47,6 +47,16 @@ def test_get_due_items(qdb: Database) -> None:
     assert due[0].overdue_days >= due[-1].overdue_days
 
 
+def test_is_due_reflects_next_review(qdb: Database) -> None:
+    """is_due 标记必须与 next_review 一致（之前硬编码为 False）。"""
+    qid = qdb._ids[0]  # type: ignore[attr-defined]
+    sched = ReviewScheduler(qdb)
+    sched.schedule_review(qid, Rating.GOOD)
+    state = memory_crud.get_for_question(qdb, qid)
+    assert state is not None
+    assert state.is_due == (datetime.fromisoformat(state.next_review) <= datetime.now())
+
+
 def test_count_due(qdb: Database) -> None:
     sched = ReviewScheduler(qdb)
     now = datetime(2026, 1, 1, 12, 0, 0)

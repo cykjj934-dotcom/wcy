@@ -24,8 +24,17 @@ def auto_gaokao_year(grade: str | None) -> int:
 
 
 def gaokao_countdown(db: Database, grade: str | None) -> dict[str, Any]:
-    """高考倒计时：用户设置优先（pref gaokao_year），否则按年级自动推算。"""
+    """目标考试倒计时。
+
+    优先级：机构品牌配置的目标考试（brand:exam_date，B 端白标可改成
+    专升本/成考等任意考试）→ 用户设置（pref gaokao_year）→ 按年级自动推算高考。
+    """
     from . import user_settings
+
+    # 机构级目标考试（白标）：管理员在品牌设置里配置，全员生效
+    brand = safe_call(_brand_exam, None)
+    if brand is not None:
+        return brand
 
     pref_year = int(user_settings.get_pref(db, "gaokao_year", 0) or 0)
     auto_year = auto_gaokao_year(grade)
@@ -40,6 +49,32 @@ def gaokao_countdown(db: Database, grade: str | None) -> dict[str, Any]:
         "date": exam_date.isoformat(),
         "days_left": (exam_date - _dt.date.today()).days,
         "is_auto": pref_year < _dt.date.today().year,
+        "exam_name": "高考",
+    }
+
+
+def _brand_exam() -> dict[str, Any] | None:
+    """品牌配置了未过期的考试日期时返回倒计时；否则 None 走默认逻辑。
+
+    品牌配置在主库（全员共享），故这里必须用 get_main_db 而非当前用户库。
+    """
+    from apex_web.api.context import get_main_db
+
+    from .branding import get_branding
+
+    brand = get_branding(get_main_db())
+    date_str = (brand.get("exam_date") or "").strip()
+    if not date_str:
+        return None
+    exam_date = _dt.date.fromisoformat(date_str)
+    if exam_date < _dt.date.today():
+        return None  # 配置的考试已过：回落默认逻辑，管理员该更新配置了
+    return {
+        "year": exam_date.year,
+        "date": exam_date.isoformat(),
+        "days_left": (exam_date - _dt.date.today()).days,
+        "is_auto": False,
+        "exam_name": brand.get("exam_name") or "高考",
     }
 
 
@@ -158,13 +193,19 @@ def learning_analytics(db: Database, xp_goal: int = 100, user_id: int | None = N
     )
     stat = {r["cat"]: (int(r["total"]), int(r["correct"] or 0)) for r in stat_rows if r["cat"]}
 
+    from .prereq import gaokao_weight
+
     modules = []
     for cat in set(weights) | set(stat):
         total, correct = stat.get(cat, (0, 0))
         if total == 0:
             continue  # 零尝试知识点没有正确率证据，不参与"薄弱模块"优先级排名
         accuracy = correct / total
-        weight = weights.get(cat, 0.5)
+        # 权重三级：标签表 importance（名字全等）→ 高考分值权重（分类名归一，
+        # 治"立体几何与空间向量模块"这类不规范名全部回退 0.5 的老毛病）→ 0.5
+        weight = weights.get(cat)
+        if weight is None:
+            weight = gaokao_weight(cat) or 0.5
         gap = 1.0 - accuracy
         modules.append({
             "category": cat,

@@ -13,7 +13,7 @@ from apex_db import Database
 from apex_db.crud import knowledge as knowledge_crud
 from apex_db.crud import questions as questions_crud
 from apex_db.crud import solutions as solutions_crud
-from apex_db.models import Question, Solution
+from apex_db.models import Question, Solution, infer_question_type
 
 # 每题字段：content/answer/category/sub_category/difficulty/is_classic/
 # is_mother_question/knowledge(名称列表，须为知识树叶子名)/tags(须为系统标签)/solutions
@@ -363,6 +363,8 @@ def seed_questions(
                 is_classic=bool(q.get("is_classic", False)),
                 is_mother_question=bool(q.get("is_mother_question", False)),
                 is_premium=bool(q.get("is_classic", False)),
+                # 预置题不带题型字段：证明/多问大题需推断为 solution，否则判题按填空恒判错。
+                question_type=q.get("question_type") or infer_question_type(q["content"], q["answer"]),
             ),
         )
         for order, sol in enumerate(q.get("solutions", [])):

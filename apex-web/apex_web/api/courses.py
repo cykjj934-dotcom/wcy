@@ -62,12 +62,12 @@ class ProgressUpdate(BaseModel):
 
 
 @router.get("/")
-async def courses_index() -> dict[str, Any]:
+def courses_index() -> dict[str, Any]:
     return core.list_courses(get_db())
 
 
 @router.post("/")
-async def create_course(req: CourseCreate) -> dict[str, Any]:
+def create_course(req: CourseCreate) -> dict[str, Any]:
     require_admin()
     title = req.title.strip()
     if not title:
@@ -81,18 +81,31 @@ async def create_course(req: CourseCreate) -> dict[str, Any]:
 
 @router.get("/question-pool")
 @router.get("/question-pool/")
-async def get_question_pool(
+def get_question_pool(
     category: str | None = None,
     keyword: str | None = None,
     source: str | None = None,
     limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
 ) -> list[dict[str, Any]]:
     return core.question_pool(get_db(), category=category, keyword=keyword,
-                              source=source, limit=limit)
+                              source=source, limit=limit, offset=offset)
+
+
+@router.get("/question-pool/count")
+def get_question_pool_count(
+    category: str | None = None,
+    keyword: str | None = None,
+    source: str | None = None,
+) -> dict[str, Any]:
+    """当前筛选下的题目总数。题库管理此前只取前 40 条且没有翻页控件——
+    348 道题里有 308 道浏览不到，只能靠猜关键词搜。"""
+    return {"ok": True, "total": core.question_pool_count(
+        get_db(), category=category, keyword=keyword, source=source)}
 
 
 @router.get("/{course_id}")
-async def get_course(course_id: int) -> dict[str, Any]:
+def get_course(course_id: int) -> dict[str, Any]:
     detail = core.course_detail(get_db(), course_id)
     if detail is None:
         raise HTTPException(404, "课程不存在")
@@ -100,7 +113,7 @@ async def get_course(course_id: int) -> dict[str, Any]:
 
 
 @router.patch("/{course_id}")
-async def patch_course(course_id: int, req: CourseUpdate) -> dict[str, Any]:
+def patch_course(course_id: int, req: CourseUpdate) -> dict[str, Any]:
     require_admin()
     ok = core.update_course(get_main_db(), course_id, title=req.title,
                             description=req.description, category=req.category)
@@ -110,7 +123,7 @@ async def patch_course(course_id: int, req: CourseUpdate) -> dict[str, Any]:
 
 
 @router.delete("/{course_id}")
-async def remove_course(course_id: int) -> dict[str, Any]:
+def remove_course(course_id: int) -> dict[str, Any]:
     require_admin()
     if not core.delete_course(get_main_db(), course_id):
         raise HTTPException(404, "课程不存在")
@@ -171,7 +184,7 @@ async def upload_lesson(course_id: int, title: str = Form(""), video: UploadFile
 
 
 @router.patch("/lessons/{lesson_id}")
-async def rename_lesson(lesson_id: int, req: LessonRename) -> dict[str, Any]:
+def rename_lesson(lesson_id: int, req: LessonRename) -> dict[str, Any]:
     require_admin()
     if not req.title.strip():
         raise HTTPException(422, "标题不能为空")
@@ -181,7 +194,7 @@ async def rename_lesson(lesson_id: int, req: LessonRename) -> dict[str, Any]:
 
 
 @router.delete("/lessons/{lesson_id}")
-async def remove_lesson(lesson_id: int) -> dict[str, Any]:
+def remove_lesson(lesson_id: int) -> dict[str, Any]:
     require_admin()
     if not core.delete_lesson(get_main_db(), lesson_id):
         raise HTTPException(404, "课时不存在")
@@ -189,7 +202,7 @@ async def remove_lesson(lesson_id: int) -> dict[str, Any]:
 
 
 @router.put("/lessons/{lesson_id}/questions")
-async def set_questions(lesson_id: int, req: LessonQuestions) -> dict[str, Any]:
+def set_questions(lesson_id: int, req: LessonQuestions) -> dict[str, Any]:
     require_admin()
     count = core.set_lesson_questions(get_main_db(), lesson_id, req.question_ids)
     if count < 0:
@@ -201,12 +214,12 @@ async def set_questions(lesson_id: int, req: LessonQuestions) -> dict[str, Any]:
 
 
 @router.get("/lessons/{lesson_id}/comments")
-async def get_comments(lesson_id: int) -> list[dict[str, Any]]:
+def get_comments(lesson_id: int) -> list[dict[str, Any]]:
     return core.list_comments(get_main_db(), lesson_id)
 
 
 @router.post("/lessons/{lesson_id}/comments")
-async def post_comment(lesson_id: int, req: CommentCreate) -> dict[str, Any]:
+def post_comment(lesson_id: int, req: CommentCreate) -> dict[str, Any]:
     user = require_login()
     cid = core.add_comment(get_main_db(), lesson_id, int(user["id"]), user["username"], req.content)
     if cid is None:
@@ -215,7 +228,7 @@ async def post_comment(lesson_id: int, req: CommentCreate) -> dict[str, Any]:
 
 
 @router.delete("/comments/{comment_id}")
-async def remove_comment(comment_id: int) -> dict[str, Any]:
+def remove_comment(comment_id: int) -> dict[str, Any]:
     user = require_login()
     ok = core.delete_comment(get_main_db(), comment_id,
                              user_id=int(user["id"]), is_admin=user.get("role") == "admin")
@@ -266,12 +279,12 @@ async def upload_note(lesson_id: int, file: UploadFile = File(...)) -> dict[str,
 
 
 @router.get("/lessons/{lesson_id}/notes")
-async def get_notes(lesson_id: int) -> list[dict[str, Any]]:
+def get_notes(lesson_id: int) -> list[dict[str, Any]]:
     return core.list_notes(get_main_db(), lesson_id)
 
 
 @router.get("/notes/{note_id}/file")
-async def serve_note(note_id: int):
+def serve_note(note_id: int):
     from fastapi.responses import FileResponse
     note = core.get_note(get_main_db(), note_id)
     if note is None:
@@ -285,7 +298,7 @@ async def serve_note(note_id: int):
 
 
 @router.delete("/notes/{note_id}")
-async def remove_note(note_id: int) -> dict[str, Any]:
+def remove_note(note_id: int) -> dict[str, Any]:
     require_admin()
     if not core.delete_note(get_main_db(), note_id):
         raise HTTPException(404, "笔记不存在")
@@ -293,12 +306,12 @@ async def remove_note(note_id: int) -> dict[str, Any]:
 
 
 @router.get("/lessons/{lesson_id}/questions")
-async def get_questions(lesson_id: int) -> list[dict[str, Any]]:
+def get_questions(lesson_id: int) -> list[dict[str, Any]]:
     return core.lesson_questions(get_db(), lesson_id)
 
 
 @router.post("/lessons/{lesson_id}/progress")
-async def save_progress(lesson_id: int, req: ProgressUpdate) -> dict[str, Any]:
+def save_progress(lesson_id: int, req: ProgressUpdate) -> dict[str, Any]:
     ok = core.save_progress(get_db(), lesson_id, req.position_seconds,
                             req.duration_seconds, req.completed)
     if not ok:
@@ -323,7 +336,7 @@ def _iter_file(path, start: int, end: int):
 
 
 @router.get("/lessons/{lesson_id}/video")
-async def stream_video(lesson_id: int, request: Request):
+def stream_video(lesson_id: int, request: Request):
     """视频流端点：支持 Range 请求，<video> 才能拖动进度条/断点续播。"""
     lesson = core.get_lesson(get_db(), lesson_id)
     if lesson is None:

@@ -14,6 +14,7 @@ from apex_db import Database
 from apex_db.crud import reviews as reviews_crud
 
 from . import achievements as ach_mod
+from . import courses as courses_mod
 from . import knowledge_tree as kt_mod
 from . import methodology as method_mod
 from . import questions as q_mod
@@ -47,6 +48,7 @@ class InitReport:
     achievements_count: int = 0
     questions_count: int = 0
     methodology_count: int = 0
+    courses_count: int = 0
     skipped_questions: bool = False
     details: dict[str, int] = field(default_factory=dict)
 
@@ -116,6 +118,10 @@ def run_initialization(
         else:
             report.skipped_questions = True
 
+        _progress(95, "导入示范课程…")
+        course_ids = courses_mod.seed_courses(db)
+        report.courses_count = len(course_ids)
+
         _progress(97, "保存基础信息…")
         if options.grade:
             reviews_crud.set_config(db, "grade", options.grade)
@@ -135,6 +141,7 @@ def run_initialization(
         "achievements": report.achievements_count,
         "questions": report.questions_count,
         "methodology": report.methodology_count,
+        "courses": report.courses_count,
     }
     return report
 

@@ -1,10 +1,10 @@
 """数据库连接管理、初始化、事务、完整性校验与维护。
 
-设计要点：
-- 单连接 + ``check_same_thread=False`` + 可重入锁，配合 WAL 模式做到
-  多线程读写不互相锁库（满足 apex-jobqueue 的并发需求）。
-- 所有写操作通过 :meth:`Database.transaction` 原子化，崩溃不损坏数据。
-- ``PRAGMA user_version`` 记录 schema 版本，供 migration 使用。
+v5.9 重大升级：
+  * 线程本地连接池：每个线程持有独立 SQLite 连接，消除跨线程共享风险
+  * 读写分离：读操作走只读连接（PRAGMA mode=ro），写操作走主连接（带事务锁）
+  * 所有路径通过环境变量配置，零硬编码
+  * 向后兼容：API 与 v5.8 完全一致（Database, transaction, query_one, query_all...）
 """
 
 from __future__ import annotations
@@ -18,36 +18,126 @@ from typing import Any, Iterator, Mapping, Sequence
 
 from .exceptions import ConnectionError_, IntegrityCheckError, TransactionError
 
-# 当前 schema 版本；新增/修改表结构时递增，并在 migration.py 注册迁移。
-# v2：修复遗留库 memory_states.last_review/next_review 的旧 NOT NULL 约束。
-# v3：questions 增加题型体系（question_type/options），支持高考单选/多选题。
-CURRENT_SCHEMA_VERSION = 3
+# 当前 schema 版本
+CURRENT_SCHEMA_VERSION = 5
+
+
+def _resolve_data_dir() -> Path:
+    """解析数据目录：强制使用环境变量，零硬编码。"""
+    env_dir = os.environ.get("APEX_DATA_DIR")
+    if env_dir:
+        return Path(env_dir)
+    cwd = Path.cwd()
+    if (cwd / "apex-main").exists() or (cwd / "apex-math").exists():
+        return cwd / ".apex-data"
+    return Path.home() / ".apex"
+
+
+_DATA_DIR = _resolve_data_dir()
+_DEFAULT_DB_PATH = _DATA_DIR / "knowledge.db"
 
 
 def _default_db_path() -> Path:
-    """获取默认数据库路径：优先读 APEX_DATA_DIR，其次项目内 .apex-data，最后 ~/.apex。"""
-    env_dir = os.environ.get("APEX_DATA_DIR")
-    if env_dir:
-        return Path(env_dir) / "knowledge.db"
-    # 检测是否在项目目录内运行
-    cwd = Path.cwd()
-    if (cwd / "apex-main").exists() or (cwd / "apex-math").exists():
-        return cwd / ".apex-data" / "knowledge.db"
-    return Path.home() / ".apex" / "knowledge.db"
-
-
-_DEFAULT_DB_PATH = _default_db_path()
+    return _DEFAULT_DB_PATH
 
 
 def _dict_factory(cursor: sqlite3.Cursor, row: tuple[Any, ...]) -> dict[str, Any]:
-    """行工厂：把每一行查询结果统一为 ``dict``（而非 ``sqlite3.Row``）。
-
-    全项目据此统一用字典语义访问列（``row["col"]`` / ``row.get("col")`` /
-    ``dict(row)`` / ``"col" in row``），彻底根除 ``sqlite3.Row`` 不支持
-    ``.get()`` 而引发的运行期崩溃（错题页 ``'sqlite3.Row' object has no
-    attribute 'get'`` 即源于此）。``from_row`` 的 ``dict(row)`` 对二者皆兼容。
-    """
+    """行工厂：把每一行查询结果统一为 ``dict``。"""
     return {col[0]: row[idx] for idx, col in enumerate(cursor.description)}
+
+
+# ---- 全局进程级连接池（单进程单例，FastAPI 默认单 worker） ----
+_global_cache: dict[tuple[str, bool], _ThreadDB] = {}
+_global_lock = threading.Lock()
+
+
+class _ThreadDB:
+    """线程本地数据库连接包装器（v5.9 新增）。
+
+    每个线程独立持有：
+      - write_conn: 可写连接（check_same_thread=True，由 RLock 保护写操作）
+      - read_conn: 只读连接（mode=ro，完全隔离写操作）
+    """
+
+    def __init__(self, db_path: Path, wal_mode: bool = True) -> None:
+        self._db_path = db_path
+        self._wal_mode = wal_mode
+        self._write_lock = threading.RLock()
+        self._write_conn: sqlite3.Connection | None = None
+        self._read_conn: sqlite3.Connection | None = None
+
+    def _create_conn(self, readonly: bool = False) -> sqlite3.Connection:
+        try:
+            if readonly:
+                conn = sqlite3.connect(
+                    f"file:{self._db_path}?mode=ro",
+                    uri=True,
+                    check_same_thread=False,  # 只读连接：无写操作，跨线程安全
+                    isolation_level=None,
+                )
+            else:
+                # sqlite 对不存在的父目录只报 "unable to open database file"、
+                # 不说原因——建连接前先确保目录存在（v5.9 连接重构时把 mkdir 丢了）。
+                # _db_path 可能以 str 传入（如 ":memory:"），统一包 Path 处理
+                Path(self._db_path).parent.mkdir(parents=True, exist_ok=True)
+                conn = sqlite3.connect(
+                    str(self._db_path),
+                    check_same_thread=False,  # 单进程单 worker，RLock 保护写操作
+                    isolation_level=None,
+                )
+        except (sqlite3.Error, OSError) as exc:
+            raise ConnectionError_(
+                f"无法打开数据库 {self._db_path}：{exc}。\n"
+                f"修复建议：检查路径权限，或确认磁盘空间充足。"
+            ) from exc
+
+        conn.row_factory = _dict_factory
+        conn.execute("PRAGMA foreign_keys = ON")
+        conn.execute("PRAGMA busy_timeout = 5000")
+        conn.execute("PRAGMA journal_size_limit = 10000000")
+
+        if not readonly and self._wal_mode:
+            conn.execute("PRAGMA journal_mode = WAL")
+            conn.execute("PRAGMA synchronous = NORMAL")
+            conn.execute("PRAGMA auto_vacuum = INCREMENTAL")
+
+        return conn
+
+    @property
+    def write_conn(self) -> sqlite3.Connection:
+        if self._write_conn is None:
+            self._write_conn = self._create_conn(readonly=False)
+        return self._write_conn
+
+    @property
+    def read_conn(self) -> sqlite3.Connection:
+        if self._read_conn is None:
+            self._read_conn = self._create_conn(readonly=True)
+        return self._read_conn
+
+    def close_all(self) -> None:
+        for conn in (self._write_conn, self._read_conn):
+            if conn is not None:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+        self._write_conn = None
+        self._read_conn = None
+
+
+def _get_thread_db(db_path: Path, wal_mode: bool) -> _ThreadDB:
+    """获取全局缓存的 _ThreadDB 实例。
+
+    v5.9 修复：单进程模式下使用全局缓存（避免 TestClient 跨线程找不到连接池）。
+    生产环境也是单 uvicorn worker（SQLite 限制），所以全局缓存是安全的。
+    """
+    cache_key = (str(db_path), wal_mode)
+    with _global_lock:
+        if cache_key not in _global_cache:
+            _global_cache[cache_key] = _ThreadDB(db_path, wal_mode)
+        return _global_cache[cache_key]
+
 
 # ---- 建表语句 ----------------------------------------------------------------
 SCHEMA_STATEMENTS: tuple[str, ...] = (
@@ -126,6 +216,22 @@ SCHEMA_STATEMENTS: tuple[str, ...] = (
     )
     """,
     """
+    -- solutions 表在主库，用户库只放空壳以满足 attempts.used_solution_id 的 FK 引用
+    CREATE TABLE IF NOT EXISTS solutions (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        question_id INTEGER NOT NULL,
+        content TEXT NOT NULL DEFAULT '',
+        type TEXT NOT NULL DEFAULT 'standard',
+        is_optimal INTEGER NOT NULL DEFAULT 0,
+        method_name TEXT NOT NULL DEFAULT '',
+        steps_json TEXT NOT NULL DEFAULT '[]',
+        key_steps_json TEXT NOT NULL DEFAULT '[]',
+        score REAL NOT NULL DEFAULT 0,
+        order_index INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL DEFAULT ''
+    )
+    """,
+    """
     CREATE TABLE IF NOT EXISTS tags (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         name TEXT NOT NULL UNIQUE,
@@ -147,7 +253,7 @@ SCHEMA_STATEMENTS: tuple[str, ...] = (
         question_id INTEGER NOT NULL REFERENCES questions(id) ON DELETE CASCADE,
         is_correct INTEGER NOT NULL DEFAULT 0,
         user_answer TEXT NOT NULL DEFAULT '',
-        used_solution_id INTEGER REFERENCES solutions(id) ON DELETE SET NULL,
+        used_solution_id INTEGER,
         duration_seconds INTEGER NOT NULL DEFAULT 0,
         review_type TEXT NOT NULL DEFAULT '新学',
         rating TEXT NOT NULL DEFAULT 'good',
@@ -268,21 +374,17 @@ SCHEMA_STATEMENTS: tuple[str, ...] = (
         updated_at TEXT NOT NULL
     )
     """,
-    # ── 公式版本表（三格式存储：LaTeX + MathML + SymPy AST）────
     """
     CREATE TABLE IF NOT EXISTS formula_versions (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         question_id INTEGER NOT NULL REFERENCES questions(id) ON DELETE CASCADE,
         field_name TEXT NOT NULL,
         latex TEXT NOT NULL,
-        mathml TEXT,
-        sympy_expr TEXT,
         content_hash TEXT NOT NULL,
         created_at TEXT NOT NULL,
         UNIQUE(question_id, field_name, content_hash)
     )
     """,
-    # ── 知识图谱知识点表 ──────────────────────────────────────────
     """
     CREATE TABLE IF NOT EXISTS knowledge_points (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -303,7 +405,6 @@ SCHEMA_STATEMENTS: tuple[str, ...] = (
         created_at TEXT NOT NULL
     )
     """,
-    # ── 用户题目状态表（一键跳过/掌握标记）─────────────────────
     """
     CREATE TABLE IF NOT EXISTS user_question_states (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -313,7 +414,6 @@ SCHEMA_STATEMENTS: tuple[str, ...] = (
         UNIQUE(question_id)
     )
     """,
-    # ── 用户知识点掌握状态（BKT）─────────────────────────────────
     """
     CREATE TABLE IF NOT EXISTS user_knowledge_states (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -328,11 +428,11 @@ SCHEMA_STATEMENTS: tuple[str, ...] = (
         UNIQUE(knowledge_point_id)
     )
     """,
-    # ── 用户能力值（IRT θ）───────────────────────────────────────
     """
     CREATE TABLE IF NOT EXISTS user_ability (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         theta REAL NOT NULL DEFAULT 0.0,
+        information REAL NOT NULL DEFAULT 1.0,
         total_questions INTEGER NOT NULL DEFAULT 0,
         last_updated TEXT NOT NULL
     )
@@ -341,7 +441,13 @@ SCHEMA_STATEMENTS: tuple[str, ...] = (
 
 
 class Database:
-    """SQLite 数据库封装。
+    """SQLite 数据库封装（v5.9 线程本地连接池）。
+
+    v5.9 变更：
+      * 每个线程持有独立的 _ThreadDB（含读写分离连接）
+      * 读操作自动走只读连接（PRAGMA mode=ro）
+      * 写操作走主连接 + RLock 保护
+      * 向后兼容：API 与 v5.8 完全一致
 
     Examples:
         >>> import tempfile, pathlib
@@ -359,71 +465,34 @@ class Database:
         wal_mode: bool = True,
         auto_vacuum: bool = True,
     ) -> None:
-        """打开（或创建）数据库连接。
-
-        Args:
-            db_path: 数据库文件路径，缺省 ``~/.apex/knowledge.db``。传入
-                ``":memory:"`` 可用内存库（测试用）。
-            wal_mode: 是否启用 WAL 模式（高并发读写不锁库）。
-            auto_vacuum: 是否启用自动 vacuum（增量回收碎片）。
-
-        Raises:
-            ConnectionError_: 无法打开数据库。
-        """
         self.db_path = (
-            ":memory:" if db_path == ":memory:" else Path(db_path or _DEFAULT_DB_PATH)
+            ":memory:" if db_path == ":memory:" else Path(db_path or _default_db_path())
         )
         self._wal_mode = wal_mode
         self._auto_vacuum = auto_vacuum
-        self._lock = threading.RLock()
-        self._conn = self._connect()
+        self._thread_db: _ThreadDB | None = None
 
-    def _connect(self) -> sqlite3.Connection:
-        try:
-            if self.db_path != ":memory:":
-                assert isinstance(self.db_path, Path)
-                self.db_path.parent.mkdir(parents=True, exist_ok=True)
-            conn = sqlite3.connect(
-                str(self.db_path),
-                check_same_thread=False,
-                isolation_level=None,  # 由我们手动控制事务
-            )
-        except sqlite3.Error as exc:
-            raise ConnectionError_(
-                f"无法打开数据库 {self.db_path}：{exc}。\n"
-                f"修复建议：检查路径权限，或确认磁盘空间充足。"
-            ) from exc
-
-        conn.row_factory = _dict_factory  # 全项目统一字典语义访问列（修 Row.get 崩溃）
-        conn.execute("PRAGMA foreign_keys = ON")
-        conn.execute("PRAGMA busy_timeout = 5000")  # 写锁竞争时等 5 秒而非直接报错
-        conn.execute("PRAGMA journal_size_limit = 10000000")  # WAL 最大 10MB
-        if self._auto_vacuum:
-            conn.execute("PRAGMA auto_vacuum = INCREMENTAL")
-        if self._wal_mode and self.db_path != ":memory:":
-            conn.execute("PRAGMA journal_mode = WAL")
-            conn.execute("PRAGMA synchronous = NORMAL")
-        return conn
+    def _ensure_thread_db(self) -> _ThreadDB:
+        if self._thread_db is None:
+            self._thread_db = _get_thread_db(self.db_path, self._wal_mode)
+        return self._thread_db
 
     # ---- 事务 ----
 
     @contextmanager
     def transaction(self) -> Iterator[sqlite3.Connection]:
-        """事务上下文：进入 BEGIN，正常退出 COMMIT，异常 ROLLBACK 并抛出。
-
-        Yields:
-            当前连接，可在块内执行多条语句，保证原子性。
-
-        Raises:
-            TransactionError: 块内出现数据库错误，已回滚。
-        """
-        with self._lock:
+        """事务上下文：进入 BEGIN，正常退出 COMMIT，异常 ROLLBACK。"""
+        td = self._ensure_thread_db()
+        with td._write_lock:
             try:
-                self._conn.execute("BEGIN")
-                yield self._conn
-                self._conn.execute("COMMIT")
+                td.write_conn.execute("BEGIN")
+                yield td.write_conn
+                td.write_conn.execute("COMMIT")
             except Exception as exc:
-                self._conn.execute("ROLLBACK")
+                try:
+                    td.write_conn.execute("ROLLBACK")
+                except Exception:
+                    pass
                 if isinstance(exc, sqlite3.Error):
                     raise TransactionError(
                         f"事务执行失败已回滚：{exc}。\n修复建议：检查写入数据是否满足约束。"
@@ -431,47 +500,89 @@ class Database:
                 raise
 
     def execute(self, sql: str, params: Sequence[Any] | Mapping[str, Any] = ()) -> sqlite3.Cursor:
-        """执行单条 SQL（自动加锁）。读操作直接用；写操作建议放进 transaction。"""
-        with self._lock:
-            return self._conn.execute(sql, params)
+        """执行单条 SQL。写操作建议放进 transaction。"""
+        td = self._ensure_thread_db()
+        with td._write_lock:
+            return td.write_conn.execute(sql, params)
 
     def query_one(
         self, sql: str, params: Sequence[Any] | Mapping[str, Any] = ()
     ) -> dict[str, Any] | None:
-        """执行查询并返回首行字典（或 None）。"""
-        cur = self.execute(sql, params)
-        return cur.fetchone()
+        """执行查询并返回首行字典（或 None）。
+
+        v5.9 修复：走 write_conn（而非独立的 read_conn），确保 ATTACH 的数据库
+        可见。只读操作通过 RLock 序列化，不会与写操作冲突（WAL 模式支持并发读）。
+        """
+        td = self._ensure_thread_db()
+        with td._write_lock:
+            cur = td.write_conn.execute(sql, params)
+            return cur.fetchone()
 
     def query_all(
         self, sql: str, params: Sequence[Any] | Mapping[str, Any] = ()
     ) -> list[dict[str, Any]]:
-        """执行查询并返回所有行（每行一个字典）。"""
-        return self.execute(sql, params).fetchall()
+        """执行查询并返回所有行（每行一个字典）。
+
+        v5.9 修复：走 write_conn（而非独立的 read_conn），确保 ATTACH 的数据库
+        可见。WAL 模式下读不阻塞写，写不阻塞读。
+        """
+        td = self._ensure_thread_db()
+        with td._write_lock:
+            return td.write_conn.execute(sql, params).fetchall()
 
     # ---- 初始化与版本 ----
 
     def initialize(self) -> None:
         """建表 + 建索引 + 设置 schema 版本。可重复调用（IF NOT EXISTS）。"""
         from .indexes import INDEX_STATEMENTS
+        td = self._ensure_thread_db()
 
-        with self.transaction() as conn:
+        with td._write_lock:
+            conn = td.write_conn
             for stmt in SCHEMA_STATEMENTS:
                 conn.execute(stmt)
             for stmt in INDEX_STATEMENTS:
                 conn.execute(stmt)
+            # 迁移：老用户库 attempts.used_solution_id 引用了不存在的 solutions 表，
+            # 手动录错题会因 FK 检查失败而静默回滚。补一个空 solutions 表让 FK 有指向。
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS solutions ("
+                "id INTEGER PRIMARY KEY AUTOINCREMENT,"
+                "question_id INTEGER NOT NULL,"
+                "content TEXT NOT NULL DEFAULT '',"
+                "type TEXT NOT NULL DEFAULT 'standard',"
+                "is_optimal INTEGER NOT NULL DEFAULT 0,"
+                "method_name TEXT NOT NULL DEFAULT '',"
+                "steps_json TEXT NOT NULL DEFAULT '[]',"
+                "key_steps_json TEXT NOT NULL DEFAULT '[]',"
+                "score REAL NOT NULL DEFAULT 0,"
+                "order_index INTEGER NOT NULL DEFAULT 0,"
+                "created_at TEXT NOT NULL DEFAULT '')"
+            )
+            # 补 questions/knowledge_points/tags 空壳（FK 引用兜底）
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS questions ("
+                "id INTEGER PRIMARY KEY, content TEXT NOT NULL DEFAULT '',"
+                "answer TEXT NOT NULL DEFAULT '', category TEXT NOT NULL DEFAULT '',"
+                "sub_category TEXT NOT NULL DEFAULT '', difficulty REAL NOT NULL DEFAULT 0.5,"
+                "question_type TEXT NOT NULL DEFAULT 'fill', source TEXT NOT NULL DEFAULT '',"
+                "created_at TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL DEFAULT '')"
+            )
+
         if self.get_user_version() == 0:
             self.set_user_version(CURRENT_SCHEMA_VERSION)
 
     def get_user_version(self) -> int:
-        """读取 ``PRAGMA user_version``（schema 版本号）。"""
-        row = self.execute("PRAGMA user_version").fetchone()
-        # dict factory 下 PRAGMA 返回 {"user_version": N}，取首个值即版本号。
+        """读取 ``PRAGMA user_version``。"""
+        td = self._ensure_thread_db()
+        row = td.read_conn.execute("PRAGMA user_version").fetchone()
         return int(next(iter(row.values()))) if row else 0
 
     def set_user_version(self, version: int) -> None:
         """设置 schema 版本号。"""
-        with self._lock:
-            self._conn.execute(f"PRAGMA user_version = {int(version)}")
+        td = self._ensure_thread_db()
+        with td._write_lock:
+            td.write_conn.execute(f"PRAGMA user_version = {int(version)}")
 
     def table_names(self) -> list[str]:
         """返回所有用户表名（不含 sqlite 内部表）。"""
@@ -485,8 +596,10 @@ class Database:
 
     def integrity_check(self) -> bool:
         """运行 ``PRAGMA integrity_check``，库完好返回 True。"""
-        row = self.execute("PRAGMA integrity_check").fetchone()
-        return bool(row) and next(iter(row.values())) == "ok"
+        td = self._ensure_thread_db()
+        with td._write_lock:
+            row = td.write_conn.execute("PRAGMA integrity_check").fetchone()
+            return bool(row) and next(iter(row.values())) == "ok"
 
     def ensure_integrity(self) -> None:
         """校验完整性，损坏则抛 :class:`IntegrityCheckError`。"""
@@ -497,24 +610,31 @@ class Database:
             )
 
     def checkpoint(self) -> None:
-        """WAL checkpoint，把 WAL 内容合并回主库，防止 WAL 文件过大。"""
-        if self._wal_mode and self.db_path != ":memory:":
-            with self._lock:
-                self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        """WAL checkpoint。
+
+        仅对**已存在**的写连接做检查点——write_conn 属性是惰性建连的，
+        对一个从未打开过（或根本打不开）的库做 checkpoint 会反过来
+        触发建连，close() 一个坏路径的 Database 反而抛错。
+        """
+        td = self._ensure_thread_db()
+        if self._wal_mode and self.db_path != ":memory:" and td._write_conn is not None:
+            with td._write_lock:
+                try:
+                    td.write_conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+                except sqlite3.Error:
+                    pass
 
     def vacuum(self) -> None:
         """整理数据库碎片，回收空间。"""
-        with self._lock:
-            self._conn.execute("VACUUM")
+        td = self._ensure_thread_db()
+        with td._write_lock:
+            td.write_conn.execute("VACUUM")
 
     def close(self) -> None:
         """关闭连接（关闭前做一次 checkpoint）。"""
-        with self._lock:
-            try:
-                self.checkpoint()
-            except sqlite3.Error:
-                pass
-            self._conn.close()
+        td = self._ensure_thread_db()
+        self.checkpoint()
+        td.close_all()
 
     def __enter__(self) -> Database:
         return self

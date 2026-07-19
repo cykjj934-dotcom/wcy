@@ -12,7 +12,7 @@ router = APIRouter(prefix="/dashboard", tags=["dashboard"])
 
 
 @router.get("/")
-async def get_dashboard() -> dict[str, Any]:
+def get_dashboard() -> dict[str, Any]:
     from apex_db.crud import memory as memory_crud
     import apex_mistakes as m
 
@@ -77,7 +77,7 @@ async def get_dashboard() -> dict[str, Any]:
 
 
 @router.get("/today-plan")
-async def get_today_plan() -> dict[str, Any]:
+def get_today_plan() -> dict[str, Any]:
     """结构化今日学习计划：到期复习 → 错题重练 → 薄弱专项 → 新题保量。"""
     from apex_web.core.dashboard import today_plan
 

@@ -15,8 +15,9 @@
 
 from __future__ import annotations
 
-from . import achievements, knowledge_tree, methodology, questions, tags
+from . import achievements, knowledge_tree, methodology, questions, tags, courses
 from .achievements import get_achievements, seed_achievements
+from .courses import seed_courses, SEED_COURSES
 from .exceptions import (
     InitializationError,
     ResourcePackError,
@@ -61,9 +62,11 @@ __all__ = [
     "ResourcePack",
     "ResourcePackError",
     "ResourcePackSignatureError",
+    "SEED_COURSES",
     "SeedError",
     "achievements",
     "count_nodes",
+    "courses",
     "create_official_pack",
     "create_pack",
     "difficulty_distribution",
@@ -85,6 +88,7 @@ __all__ = [
     "questions",
     "run_initialization",
     "seed_achievements",
+    "seed_courses",
     "seed_knowledge",
     "seed_methodology",
     "seed_questions",

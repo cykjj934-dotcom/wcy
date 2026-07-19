@@ -37,11 +37,14 @@ def _isolate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 def test_zero_config_defaults(tmp_path: Path) -> None:
     config = load_config()
     assert config.environment == "production"
-    # v5.7：API 优先架构的默认值
+    # v5.8：默认供应商切换为智谱（GLM-4.7-Flash 永久免费）
     assert config.api_enabled is True
-    assert config.api_provider == "deepseek"
+    assert config.api_provider == "zhipu"
     assert config.api_key == ""
-    assert config.prefer_local_model is False
+    # v8.0：本地 Ollama 已复活（CPU 混合架构）
+    assert hasattr(config, "ollama_enabled")
+    assert config.ollama_model == "qwen3:8b"
+    assert hasattr(config, "ollama_model_fast")
     # 目录应被自动创建
     assert config.data_dir.exists()
     assert config.backup_dir.exists()
@@ -210,9 +213,19 @@ def _write_legacy_config(data: dict) -> Path:
 
 
 def test_migrate_legacy_deepseek_key() -> None:
-    _write_legacy_config({"deepseek_api_key": "sk-legacy-key-000111"})
+    # v7.0：只有存在「死标记」字段时才走老配置迁移，把旧主 Key 搬到 api_key
+    _write_legacy_config({"deepseek_api_key": "sk-legacy-key-000111",
+                          "deepseek_base_url": "https://api.deepseek.com/v1"})
     config = load_config()
     assert config.api_key == "sk-legacy-key-000111"
+
+
+def test_bare_deepseek_key_is_live_fallback_field() -> None:
+    """v7.0：无死标记时 deepseek_api_key 是存活字段（瀑布链副供应商 Key），不迁移。"""
+    _write_legacy_config({"deepseek_api_key": "sk-fallback-999", "api_key": "sk-primary"})
+    config = load_config()
+    assert config.api_key == "sk-primary"
+    assert config.deepseek_api_key == "sk-fallback-999"
 
 
 def test_migrate_retired_model_names_blanked() -> None:
@@ -240,11 +253,66 @@ def test_migrate_does_not_clobber_new_fields() -> None:
     assert config.api_model == "new-model"
 
 
-def test_legacy_env_var_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
-    """旧环境变量 DEEPSEEK_API_KEY 在新变量缺席时仍生效。"""
-    monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-from-legacy-env")
-    config = load_config()
-    assert config.api_key == "sk-from-legacy-env"
+def test_primary_key_env_var(monkeypatch: pytest.MonkeyPatch) -> None:
+    """主 Key 走 APEX_API_KEY 环境变量（v7.0 移除 DEEPSEEK_API_KEY→主Key 的旧回退）。"""
     monkeypatch.setenv("APEX_API_KEY", "sk-from-new-env")
     config = load_config()
     assert config.api_key == "sk-from-new-env"
+
+
+def test_migrate_deepseek_to_zhipu_default_user() -> None:
+    """v5.8：存量用户 api_provider=deepseek 且未自定义模型时自动迁移为 zhipu。"""
+    _write_legacy_config({"api_provider": "deepseek"})
+    config = load_config()
+    assert config.api_provider == "zhipu"
+
+
+def test_migrate_deepseek_to_zhipu_skips_custom_model() -> None:
+    """v5.8：用户已自定义模型时不迁移 provider，保留其选择。"""
+    _write_legacy_config({"api_provider": "deepseek", "api_model": "my-model"})
+    config = load_config()
+    assert config.api_provider == "deepseek"
+    assert config.api_model == "my-model"
+
+
+class TestKeyStorage:
+    """v7.0：apex-crypto 移除，Key 落盘改 base64 混淆（云端首选环境变量注入）。"""
+
+    def test_base64_roundtrip(self, tmp_path):
+        from apex_config.config import _write_api_key, _read_api_key, _api_key_path
+        _write_api_key("sk-live-abc123", tmp_path)
+        assert _read_api_key(tmp_path) == "sk-live-abc123"
+        assert _api_key_path(tmp_path).read_bytes().startswith(b"b64:")
+
+    def test_secondary_provider_keys(self, tmp_path):
+        from apex_config.config import _write_api_key, _read_api_key
+        _write_api_key("dk-1", tmp_path, kind="deepseek")
+        _write_api_key("gk-1", tmp_path, kind="gemini")
+        assert _read_api_key(tmp_path, kind="deepseek") == "dk-1"
+        assert _read_api_key(tmp_path, kind="gemini") == "gk-1"
+
+    def test_old_aes_blob_returns_empty(self, tmp_path):
+        # 旧 AES 密文无法再解密（crypto 已移除）→ 返回空，前端提示重填
+        from apex_config.config import _read_api_key, _api_key_path
+        _api_key_path(tmp_path).parent.mkdir(parents=True, exist_ok=True)
+        _api_key_path(tmp_path).write_bytes(b"gcm2:someoldciphertext")
+        assert _read_api_key(tmp_path) == ""
+
+    def test_env_var_primary(self, tmp_path, monkeypatch):
+        import apex_config
+        monkeypatch.setenv("APEX_DATA_DIR", str(tmp_path))
+        monkeypatch.setenv("APEX_DEEPSEEK_KEY", "dk-from-env")
+        # 环境变量注入的副供应商 Key 被 cockpit 读取（此处验证 config 不崩）
+        cfg = apex_config.load_config(tmp_path)
+        assert cfg.api_provider == "zhipu"
+
+    def test_env_override_bad_number_does_not_crash(self, tmp_path, monkeypatch):
+        """审计 #20：数值字段给 "abc" 这类坏值时忽略覆盖，绝不炸配置加载。"""
+        import apex_config
+        monkeypatch.setenv("APEX_DATA_DIR", str(tmp_path))
+        monkeypatch.setenv("APEX_API_MONTHLY_BUDGET", "abc")
+        cfg = apex_config.load_config(tmp_path)
+        assert cfg.api_monthly_budget == 200.0  # 坏值忽略，回默认
+        monkeypatch.setenv("APEX_API_MONTHLY_BUDGET", "88.5")
+        cfg2 = apex_config.load_config(tmp_path)
+        assert cfg2.api_monthly_budget == 88.5  # 好值正常生效

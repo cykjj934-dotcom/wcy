@@ -197,12 +197,14 @@ def list_papers(db: Database) -> list[dict[str, Any]]:
 
 def paper_questions(db: Database, paper_id: int) -> list[dict[str, Any]]:
     """卷内题目（含题面与判分要素），按 seq 排序。"""
+    from .practice import attach_figure_fields
+
     rows = safe_call(lambda: db.query_all(
         "SELECT pq.section, pq.seq, pq.score, q.id, q.content, q.answer, q.category, "
         "q.sub_category, q.difficulty, q.question_type, q.options "
         "FROM exam_paper_questions pq JOIN questions q ON q.id = pq.question_id "
         "WHERE pq.paper_id = ? ORDER BY pq.seq", (paper_id,)), [])
-    return [dict(r) for r in rows]
+    return attach_figure_fields(db, [dict(r) for r in rows])
 
 
 # ── 组卷（模拟卷按新高考结构；真题卷按原卷结构）───────────────────
@@ -260,7 +262,8 @@ def _sim_pick(db: Database, spec: dict[str, Any], exclude: set[int]) -> list[dic
             "question_type": r.get("question_type") or "fill",
             "options": parse_options(r.get("options")),
         })
-    return out
+    from .practice import attach_figure_fields
+    return attach_figure_fields(db, out)
 
 
 def build_sim_exam(db: Database) -> dict[str, Any]:

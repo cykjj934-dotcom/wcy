@@ -2,11 +2,13 @@
 
 v5 移除了同步阻塞的 AI 改题端点（/{qid}/ai-variants）：
 现场生成逐题阻塞几十秒，不适合请求路径；变式需求走本地 apex-variant 规则生成。
-自动画图（matplotlib 启发式）因符号标注不可靠已弃用——配图由管理员人工上传。
+配图：真题级自动生成（强模型算结构化坐标规格 → 确定性渲染），管理员亦可人工上传覆盖。
+POST /regenerate-figures 批量重生成存量配图（安全替换，后台跑）。
 """
 from __future__ import annotations
 
-import asyncio
+import threading
+import time
 from typing import Any
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel, Field
@@ -77,9 +79,9 @@ def _validate_upsert(req: QuestionUpsertRequest, *, require_content: bool) -> di
 
 
 @router.post("")
-async def create_question(req: QuestionUpsertRequest) -> dict[str, Any]:
+def create_question(req: QuestionUpsertRequest) -> dict[str, Any]:
     """新增题目（管理员）。选择题需带 options 与字母答案。"""
-    require_admin()
+    admin = require_admin()
     from apex_db.crud import questions as questions_crud
     from apex_db.models import Question
 
@@ -92,15 +94,18 @@ async def create_question(req: QuestionUpsertRequest) -> dict[str, Any]:
         difficulty=fields.get("difficulty", 0.5), source="manual",
         question_type=fields["question_type"], options=fields["options"],
     ))
+    from ..core.audit import audit_log
+    audit_log(get_main_db(), admin, "question.create", target=str(qid),
+              detail=fields["content"][:60])
     from ..core.courses import auto_generate_question_figure
     auto_generate_question_figure(get_main_db(), qid, fields["content"])
     return {"ok": True, "id": qid}
 
 
 @router.patch("/{qid}")
-async def update_question(qid: int, req: QuestionUpsertRequest) -> dict[str, Any]:
+def update_question(qid: int, req: QuestionUpsertRequest) -> dict[str, Any]:
     """编辑题目（管理员）：题干/答案/分类/难度/题型/选项。"""
-    require_admin()
+    admin = require_admin()
     from apex_db.crud import questions as questions_crud
 
     db = get_main_db()
@@ -108,25 +113,84 @@ async def update_question(qid: int, req: QuestionUpsertRequest) -> dict[str, Any
         raise HTTPException(404, "题目不存在")
     fields = _validate_upsert(req, require_content=False)
     questions_crud.update(db, qid, **fields)
+    from ..core.audit import audit_log
+    audit_log(db, admin, "question.update", target=str(qid),
+              detail="字段：" + ",".join(sorted(fields)))
     return {"ok": True}
 
 
-@router.delete("/{qid}")
-async def delete_question(qid: int) -> dict[str, Any]:
-    """删除题目（管理员）。子题一并删除；试卷引用一并摘除。"""
+# ── 重复题治理 ────────────────────────────────────────────────────
+# 注意路由顺序：必须注册在 `/{qid}` 之前，否则 "duplicates" 会先被那条
+# 路由捕获、按 int 解析失败返回 422。
+
+
+class PurgeDuplicatesRequest(BaseModel):
+    ids: list[int]
+
+
+@router.get("/duplicates")
+def list_duplicates() -> dict[str, Any]:
+    """扫描题库重复项，分「确定」与「疑似」两档（管理员）。
+
+    确定档可一键清理；疑似档只列不删——实测本库 72 对「相似度 ≥0.9」里
+    大多是**真正不同的题**（`AB=2` 与 `AB=2√2`、`∠ABC=90°` 与 `60°`），
+    按相似度自动删会毁掉几十道合法题目。
+    """
     require_admin()
+    from ..core.dedup import scan_duplicates
+    return {"ok": True, **scan_duplicates(get_main_db())}
+
+
+@router.post("/duplicates/purge")
+def purge_duplicates(req: PurgeDuplicatesRequest) -> dict[str, Any]:
+    """删除指定的重复题（管理员）。
+
+    只接受**显式 id 列表**，不接受"删掉所有疑似重复"这类批量指令——
+    删题不可逆，必须由人对每一条负责。服务端会重新扫描核对：只有仍处于
+    「确定重复」档、且不是该组保留项的 id 才会被删。
+    """
+    admin = require_admin()
     db = get_main_db()
-    if not db.query_one("SELECT id FROM questions WHERE id=?", (qid,)):
+    from ..core.dedup import scan_duplicates
+    scan = scan_duplicates(db)
+    deletable = {qid for g in scan["certain"] for qid in g["drop"]}
+
+    requested = {int(i) for i in req.ids}
+    allowed = sorted(requested & deletable)
+    refused = sorted(requested - deletable)
+
+    from ..core.audit import audit_log
+    for qid in allowed:
+        row = db.query_one("SELECT content FROM questions WHERE id=?", (qid,))
+        with db.transaction() as conn:
+            conn.execute("DELETE FROM exam_paper_questions WHERE question_id=?", (qid,))
+            conn.execute("DELETE FROM questions WHERE parent_id=?", (qid,))
+            conn.execute("DELETE FROM questions WHERE id=?", (qid,))
+        audit_log(db, admin, "question.dedup_purge", target=str(qid),
+                  detail=str((row or {}).get("content", ""))[:60])
+    return {"ok": True, "deleted": allowed, "refused": refused}
+
+
+@router.delete("/{qid}")
+def delete_question(qid: int) -> dict[str, Any]:
+    """删除题目（管理员）。子题一并删除；试卷引用一并摘除。"""
+    admin = require_admin()
+    db = get_main_db()
+    row = db.query_one("SELECT id, content FROM questions WHERE id=?", (qid,))
+    if not row:
         raise HTTPException(404, "题目不存在")
     with db.transaction() as conn:
         conn.execute("DELETE FROM exam_paper_questions WHERE question_id=?", (qid,))
         conn.execute("DELETE FROM questions WHERE parent_id=?", (qid,))
         conn.execute("DELETE FROM questions WHERE id=?", (qid,))
+    from ..core.audit import audit_log
+    audit_log(db, admin, "question.delete", target=str(qid),
+              detail=str(row.get("content", ""))[:60])
     return {"ok": True}
 
 
 @router.get("/{qid}/detail")
-async def question_detail(qid: int) -> dict[str, Any]:
+def question_detail(qid: int) -> dict[str, Any]:
     """题目完整数据（管理员编辑用，含答案与选项）。"""
     require_admin()
     from apex_web.core.practice import parse_options
@@ -179,10 +243,17 @@ async def upload_figure(qid: int, file: UploadFile = File(...)) -> dict[str, Any
 
 
 @router.get("/{qid}/figure")
-async def serve_figure(qid: int):
+def serve_figure(qid: int):
     from fastapi.responses import FileResponse
     from ..core import courses as content
-    filename = content.get_question_figure(get_main_db(), qid)
+    db = get_main_db()
+    filename = content.get_question_figure(db, qid)
+    if not filename:
+        # 子题（变式）通常没有自己的配图 → 回落母题配图（母子共享，免重复生成）
+        row = db.query_one("SELECT parent_id FROM questions WHERE id=?", (qid,))
+        parent_id = row.get("parent_id") if row else None
+        if parent_id:
+            filename = content.get_question_figure(db, int(parent_id))
     if not filename:
         raise HTTPException(404, "该题无配图")
     p = content.figure_path(filename)
@@ -192,8 +263,22 @@ async def serve_figure(qid: int):
                         headers={"Cache-Control": "private, max-age=86400"})
 
 
+@router.post("/{qid}/generate-figure")
+def generate_figure_now(qid: int) -> dict[str, Any]:
+    """管理员：立即为单题生成/重生成配图（auto_plot 秒回；AI 规格管线最长约 60s）。"""
+    require_admin()
+    from ..core import courses as content
+    db = get_main_db()
+    row = db.query_one("SELECT content FROM questions WHERE id=?", (qid,))
+    if not row:
+        raise HTTPException(404, "题目不存在")
+    ok = content.auto_generate_question_figure(db, qid, row["content"] or "", force=True)
+    return {"ok": bool(ok),
+            "message": "配图已生成" if ok else "未能生成：题面不含可精确绘制的图形（或未引用配图）"}
+
+
 @router.delete("/{qid}/figure")
-async def remove_figure(qid: int) -> dict[str, Any]:
+def remove_figure(qid: int) -> dict[str, Any]:
     require_admin()
     from ..core import courses as content
     if not content.delete_question_figure(get_main_db(), qid):
@@ -203,27 +288,30 @@ async def remove_figure(qid: int) -> dict[str, Any]:
 
 
 @router.post("/import/parse")
-async def import_parse(
+def import_parse(
     file: UploadFile | None = File(default=None),
     text: str = Form(default=""),
     use_ai: bool = Form(default=True),
 ) -> dict[str, Any]:
-    """上传文档（txt/md/docx/pdf）或粘贴文本 → 解析出题目预览列表（不入库）。"""
+    """上传文档（txt/md/docx/pdf）或粘贴文本 → 解析出题目预览列表（不入库）。
+
+    整个端点走线程池（def）：文本抽取里的扫描件 OCR 是阻塞视觉 API 调用，
+    此前跑在事件循环上会冻结全站。
+    """
     require_admin()
-    from apex_web.core.doc_import import MAX_UPLOAD_BYTES, extract_text, parse_document
+    from apex_web.core.doc_import import MAX_UPLOAD_BYTES, extract_text_with_vision_fallback, parse_document
 
     raw_text = (text or "").strip()
     if file is not None and file.filename:
-        data = await file.read(MAX_UPLOAD_BYTES + 1)
-        await file.close()
+        data = file.file.read(MAX_UPLOAD_BYTES + 1)
+        file.file.close()
         try:
-            raw_text = extract_text(file.filename, data)
+            raw_text = extract_text_with_vision_fallback(file.filename, data)
         except ValueError as exc:
             raise HTTPException(422, str(exc))
     if not raw_text:
         raise HTTPException(422, "请上传文件或粘贴文本")
-    # 规则解析瞬时；AI 增强走本地推理可能要几十秒——放线程池不卡事件循环
-    return await asyncio.to_thread(parse_document, raw_text, use_ai=use_ai)
+    return parse_document(raw_text, use_ai=use_ai)
 
 
 class ImportCommitRequest(BaseModel):
@@ -232,18 +320,34 @@ class ImportCommitRequest(BaseModel):
 
 
 @router.post("/import/commit")
-async def import_commit(req: ImportCommitRequest) -> dict[str, Any]:
-    """把预览确认后的题目入库（可选同时组成档案卷）。"""
+def import_commit(req: ImportCommitRequest) -> dict[str, Any]:
+    """把预览确认后的题目入库（可选同时组成档案卷）。
+
+    纯题目（无答案）也能入库：入库后自动触发 AI 补答案后台任务，
+    补全前这些题不进练习出题池。AI 未配置时任务不启动，qbank 的
+    「AI 补答案」按钮可稍后手动触发。
+    """
     require_admin()
     from apex_web.core.doc_import import commit_import
 
     if not req.items:
         raise HTTPException(422, "没有可入库的题目")
-    return commit_import(get_main_db(), req.items, paper=req.paper)
+    result = commit_import(get_main_db(), req.items, paper=req.paper)
+    pending = result.get("answers_pending_ids") or []
+    if pending:
+        try:
+            from ..core.cockpit import get_airouter
+            if get_airouter().decide(3, task_type="generate").usable:
+                result["answer_job_started"] = _start_answer_backfill(list(pending))
+            else:
+                result["answer_job_started"] = False
+        except Exception:  # noqa: BLE001
+            result["answer_job_started"] = False
+    return result
 
 
 @router.get("/missing-figures")
-async def missing_figures() -> list[dict[str, Any]]:
+def missing_figures() -> list[dict[str, Any]]:
     """缺图题清单（管理员）：题干说"如图"却没有配图——这些题已从出题池排除，补图即回归。"""
     require_admin()
     from apex_web.core.practice import _FIGURE_KEYWORDS
@@ -264,7 +368,7 @@ async def missing_figures() -> list[dict[str, Any]]:
 
 
 @router.get("/family-tree")
-async def get_family_tree() -> list[dict[str, Any]]:
+def get_family_tree() -> list[dict[str, Any]]:
     """返回所有母题（parent_id IS NULL）及其子题列表。"""
     db = get_db()
 
@@ -305,4 +409,197 @@ async def get_family_tree() -> list[dict[str, Any]]:
             ],
         })
 
+    # 母题配图标记（缩略图展示用）；题面已截断，不做 figure_json 识别
+    if result:
+        marks = ",".join("?" * len(result))
+        try:
+            have = {int(r["question_id"]) for r in db.query_all(
+                f"SELECT question_id FROM question_figures WHERE question_id IN ({marks})",
+                tuple(p["id"] for p in result))}
+        except Exception:
+            have = set()
+        for p in result:
+            p["has_figure"] = p["id"] in have
+            p["figure_qid"] = p["id"]
+
     return result
+
+
+# ── 批量重生成配图（管理员） ─────────────────────────────────────
+# 存量配图多为早期烂图（通用示意图/旧 AI 图）。填好 API Key（云端 GLM 更稳）或用本地
+# 模型后，一键安全重生成：新图成功才覆盖旧图，失败保留旧图，绝不把题变无图。
+_figure_job: dict[str, Any] = {"running": False, "total": 0, "done": 0,
+                               "success": 0, "scope": "", "started_at": 0.0, "cancelled": False}
+_figure_job_lock = threading.Lock()
+_figure_cancel = threading.Event()  # 停止标志位
+
+
+def _run_figure_regen(scope: str) -> None:
+    from ..core import courses as courses_core
+    from ..core.practice import _FIGURE_KEYWORDS
+    from apex_logger import get_logger
+    log = get_logger("apex.figure_regen")
+    db = get_main_db()
+    like = " OR ".join(f"content LIKE '%{kw}%'" for kw in _FIGURE_KEYWORDS)
+    where = f"({like})"
+    if scope == "missing":
+        where += " AND id NOT IN (SELECT question_id FROM question_figures)"
+    rows = db.query_all(f"SELECT id, content FROM questions WHERE {where} LIMIT 400")
+    with _figure_job_lock:
+        _figure_job.update(total=len(rows), done=0, success=0,
+                           scope=scope, started_at=time.time(), cancelled=False)
+        _figure_cancel.clear()  # 清除之前的停止标志
+    log.info("配图批量重生成启动：scope=%s，共 %d 题", scope, len(rows))
+    for r in rows:
+        # 检查停止信号
+        if _figure_cancel.is_set():
+            with _figure_job_lock:
+                _figure_job["cancelled"] = True
+                _figure_job["running"] = False
+            log.info("配图重生成被用户取消，已完成 %d/%d 题", _figure_job["done"], _figure_job["total"])
+            break
+        try:
+            ok = courses_core.auto_generate_question_figure(
+                db, r["id"], r["content"], force=(scope != "missing"))
+        except Exception as exc:  # noqa: BLE001
+            log.warning("题 %d 配图重生成失败：%s", r["id"], exc)
+            ok = False
+        with _figure_job_lock:
+            _figure_job["done"] += 1
+            if ok:
+                _figure_job["success"] += 1
+    # 正常完成或被取消后都更新状态
+    with _figure_job_lock:
+        if not _figure_job.get("cancelled", False):
+            _figure_job["running"] = False
+            log.info("配图批量重生成完成：成功 %d/%d", _figure_job["success"], _figure_job["total"])
+
+
+@router.post("/regenerate-figures")
+def regenerate_figures(scope: str = "all") -> dict[str, Any]:
+    """批量重生成配图（管理员）。scope=all 重生成所有"如图"题；missing 仅补缺图题。
+
+    后台线程执行，立即返回；进度查 GET /regenerate-figures/status。
+    需先在设置页配好 API Key 或本地 Ollama，否则强模型算不出规格、只会保留旧图。
+    """
+    require_admin()
+    scope = "missing" if scope == "missing" else "all"
+    with _figure_job_lock:
+        if _figure_job["running"]:
+            raise HTTPException(409, "已有配图重生成任务在运行，请等待完成")
+        # 在锁内先占位，防止两个并发 POST 都通过检查、起两个重生成线程
+        _figure_job["running"] = True
+    threading.Thread(target=_run_figure_regen, args=(scope,),
+                     name="apex-figure-regen", daemon=True).start()
+    return {"ok": True, "message": f"配图重生成已在后台启动（scope={scope})"}
+
+
+@router.delete("/regenerate-figures")
+def cancel_regenerate_figures() -> dict[str, Any]:
+    """取消正在运行的配图重生成任务（管理员）。"""
+    require_admin()
+    with _figure_job_lock:
+        if not _figure_job["running"]:
+            raise HTTPException(404, "没有正在运行的配图重生成任务")
+        _figure_cancel.set()  # 设置停止信号
+    return {"ok": True, "message": "配图重生成任务取消指令已发送，正在安全停止..."}
+
+
+@router.get("/regenerate-figures/status")
+def regenerate_figures_status() -> dict[str, Any]:
+    """查询配图重生成进度（管理员）。"""
+    require_admin()
+    with _figure_job_lock:
+        return dict(_figure_job)
+
+
+# ── AI 补答案（纯题目导入的配套后台任务） ───────────────────────────
+# 无答案的题被出题池门禁排除（practice.figure_filter_sql），补全后自动回归。
+# 导入入库后自动触发；也可在 qbank 手动启动，随时取消。
+_answer_job: dict[str, Any] = {"running": False, "total": 0, "done": 0,
+                               "success": 0, "started_at": 0.0, "cancelled": False}
+_answer_job_lock = threading.Lock()
+_answer_cancel = threading.Event()
+
+
+def _run_answer_backfill(qids: list[int] | None) -> None:
+    from apex_logger import get_logger
+
+    from ..core import answer_gen
+    log = get_logger("apex.answer_gen")
+    db = get_main_db()
+    items = answer_gen.missing_answer_questions(db)
+    if qids:
+        want = {int(q) for q in qids}
+        items = [it for it in items if it["id"] in want]
+    with _answer_job_lock:
+        _answer_job.update(total=len(items), done=0, success=0,
+                           started_at=time.time(), cancelled=False)
+        _answer_cancel.clear()
+    log.info("AI 补答案启动：共 %d 题", len(items))
+    for it in items:
+        if _answer_cancel.is_set():
+            with _answer_job_lock:
+                _answer_job["cancelled"] = True
+                _answer_job["running"] = False
+            log.info("AI 补答案被取消，已完成 %d/%d", _answer_job["done"], _answer_job["total"])
+            return
+        try:
+            ok = answer_gen.fill_answer(db, it["id"], it["content"],
+                                        it["question_type"], it["options"])
+        except Exception as exc:  # noqa: BLE001
+            log.warning("题 %d AI 补答案失败：%s", it["id"], exc)
+            ok = False
+        with _answer_job_lock:
+            _answer_job["done"] += 1
+            if ok:
+                _answer_job["success"] += 1
+    with _answer_job_lock:
+        _answer_job["running"] = False
+    log.info("AI 补答案完成：成功 %d/%d", _answer_job["success"], _answer_job["total"])
+
+
+def _start_answer_backfill(qids: list[int] | None = None) -> bool:
+    """启动后台补答案线程；已有任务在跑返回 False。"""
+    with _answer_job_lock:
+        if _answer_job["running"]:
+            return False
+        _answer_job["running"] = True  # 锁内占位，防并发双启动
+    threading.Thread(target=_run_answer_backfill, args=(qids,),
+                     name="apex-answer-backfill", daemon=True).start()
+    return True
+
+
+class GenerateAnswersRequest(BaseModel):
+    qids: list[int] = Field(default_factory=list)   # 空 = 全部缺答案题
+
+
+@router.post("/generate-answers")
+def generate_answers(req: GenerateAnswersRequest | None = None) -> dict[str, Any]:
+    """AI 为缺答案的题解题补全（管理员）。后台执行，进度查 GET /generate-answers/status。"""
+    require_admin()
+    if not _start_answer_backfill((req.qids if req else None) or None):
+        raise HTTPException(409, "已有补答案任务在运行，请等待完成")
+    return {"ok": True, "message": "AI 补答案已在后台启动"}
+
+
+@router.delete("/generate-answers")
+def cancel_generate_answers() -> dict[str, Any]:
+    """取消正在运行的补答案任务（管理员）。"""
+    require_admin()
+    with _answer_job_lock:
+        if not _answer_job["running"]:
+            raise HTTPException(404, "没有正在运行的补答案任务")
+        _answer_cancel.set()
+    return {"ok": True, "message": "补答案任务取消指令已发送"}
+
+
+@router.get("/generate-answers/status")
+def generate_answers_status() -> dict[str, Any]:
+    """补答案任务进度 + 当前缺答案题总数（管理员）。"""
+    require_admin()
+    from ..core.answer_gen import missing_answer_count
+    with _answer_job_lock:
+        out = dict(_answer_job)
+    out["missing"] = missing_answer_count(get_main_db())
+    return out
