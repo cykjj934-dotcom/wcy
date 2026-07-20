@@ -23,12 +23,6 @@ def get_stats(db: Database) -> UserStats:
     return stats
 
 
-def update_stats(db: Database, **changes: object) -> bool:
-    """更新用户统计字段。"""
-    stats = get_stats(db)
-    return E.update_fields(db, "user_stats", stats.id, dict(changes))  # type: ignore[arg-type]
-
-
 def add_xp(db: Database, amount: int) -> UserStats:
     """增加经验值，并按规则（每 100 XP 升一级）更新等级与今日 XP。
 

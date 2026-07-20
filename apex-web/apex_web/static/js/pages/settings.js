@@ -185,7 +185,7 @@ function render_settings() {
         <div id="s-model-status" style="font-size:.78rem;color:var(--text-dim);line-height:2">
           <div class="flex items-center justify-between">
             <span>当前主引擎</span>
-            <span id="s-engine-status" style="color:var(--text-muted)">加载中…</span>
+            <span id="s-engine-status" class="skeleton skeleton-text" style="display:inline-block;width:120px;margin-bottom:0"></span>
           </div>
           <div class="flex items-center justify-between">
             <span>出题/压轴/证明（strong）</span>
@@ -362,7 +362,10 @@ async function load_settings() {
 
   // ---- 引擎状态 ----
   if ($('s-engine-status')) {
-    $('s-engine-status').innerHTML = apiReady
+    const es = $('s-engine-status');
+    es.classList.remove('skeleton', 'skeleton-text');
+    es.style.width = '';
+    es.innerHTML = apiReady
       ? `<span style="color:var(--emerald)">${esc(s.engine || '云端 API')}</span>`
       : `<span style="color:var(--rose)">${esc(s.engine || '未配置')}</span>`;
     const routing = s.routing || {};

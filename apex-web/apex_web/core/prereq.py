@@ -12,6 +12,7 @@ from __future__ import annotations
 from typing import Any
 
 from apex_db import Database
+from apex_graph import knowledge_masteries, mastery_label
 
 from .util import safe_call
 
@@ -95,7 +96,12 @@ def canonical_module(category: str) -> str | None:
 
 
 def prerequisite_map(db: Database) -> dict[str, Any]:
-    """先修链 + 每模块真实掌握度 + 补救建议。"""
+    """先修链 + 每模块掌握度 + 补救建议。
+
+    掌握度口径与知识图谱（apex-graph）统一：模块 = 其下知识点掌握度
+    （FSRS 可提取性优先、正确率兜底）按题目数加权的平均；
+    该模块没有知识点关联数据时，回退到 attempts 正确率。
+    """
     rows = safe_call(lambda: db.query_all(
         "SELECT q.category AS cat, COUNT(*) AS total, "
         "SUM(CASE WHEN a.is_correct THEN 1 ELSE 0 END) AS correct "
@@ -110,6 +116,27 @@ def prerequisite_map(db: Database) -> dict[str, Any]:
         cur = stat.setdefault(key, [0, 0])
         cur[0] += int(r["total"] or 0)
         cur[1] += int(r["correct"] or 0)
+
+    # 模块掌握度：知识点掌握度（FSRS 口径）按题目数加权平均
+    tag_rows = safe_call(lambda: db.query_all(
+        "SELECT id, category, question_count FROM knowledge_tags"), [])
+    tags_by_module: dict[str, list[tuple[int, int]]] = {}
+    for r in tag_rows:
+        key = canonical_module(r["category"] or "")
+        if key is None:
+            continue
+        tags_by_module.setdefault(key, []).append(
+            (int(r["id"]), int(r["question_count"] or 0)))
+    all_tag_ids = [kid for tags in tags_by_module.values() for kid, _ in tags]
+    tag_mastery = knowledge_masteries(db, all_tag_ids) if all_tag_ids else {}
+
+    def _module_mastery(key: str, fallback: float | None) -> float | None:
+        """知识点加权掌握度；无知识点数据时回退 attempts 正确率。"""
+        tags = [(kid, qc) for kid, qc in tags_by_module.get(key, []) if qc > 0]
+        total_q = sum(qc for _, qc in tags)
+        if not tags or total_q == 0:
+            return fallback
+        return sum(tag_mastery.get(kid, 0.0) * qc for kid, qc in tags) / total_q
 
     # 题库覆盖：模块下有没有题（决定"去练习"按钮是否可用）
     qrows = safe_call(lambda: db.query_all(
@@ -146,12 +173,16 @@ def prerequisite_map(db: Database) -> dict[str, Any]:
     node_by_key: dict[str, dict[str, Any]] = {}
     for m in MODULES:
         total, correct = stat.get(m["key"], [0, 0])
-        acc = correct / total if total else 0.0
+        fallback = correct / total if total else None
+        mastery = _module_mastery(m["key"], fallback)
         node = {
             **m,
             "attempts": total,
-            "accuracy": round(acc, 3) if total else None,
-            "status": _status(total, acc),
+            # accuracy 保留给旧前端；mastery 为统一口径后的正式字段，两者数值相同
+            "accuracy": round(mastery, 3) if mastery is not None else None,
+            "mastery": round(mastery, 3) if mastery is not None else None,
+            "label": mastery_label(mastery) if mastery is not None else None,
+            "status": _status(total, mastery or 0.0),
             "prereqs": prereqs_of.get(m["key"], []),
             "question_count": bank.get(m["key"], 0),
             "bank_category": bank_cat.get(m["key"], m["name"]),

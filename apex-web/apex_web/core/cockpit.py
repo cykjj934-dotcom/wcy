@@ -28,7 +28,7 @@ import re
 import time
 import threading
 from collections import deque, OrderedDict
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Iterator
@@ -1090,13 +1090,8 @@ class AIRouter:
         self, model: str, prompt: str, system: str, temperature: float,
         use_cache: bool, timeout: int | None,
     ) -> tuple[str, str]:
-        """执行本地 Ollama 补全(CPU 推理,并发受 ollama_concurrency 控制)。"""
+        """执行本地 Ollama 补全(CPU 推理,并发受 _API_GUARD_PREFIX 信号量控制)。"""
         guard_key = f"{_API_GUARD_PREFIX}ollama"
-        ollama_conc = getattr(self.config, "ollama_concurrency", 2) or 2
-        # 为 Ollama 设置单独的并发限制(CPU 核心受限)
-        sem = self._guard._get_sem(guard_key)  # noqa: SLF001
-        # 重设 Ollama 并发上限
-        # (_guard._semaphores 在首次 acquire 时初始化,这里确保上限正确)
         self._guard.acquire(guard_key)
         try:
             start = time.monotonic()

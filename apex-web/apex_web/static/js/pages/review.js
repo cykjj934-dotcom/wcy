@@ -1,7 +1,11 @@
 function render_review() {
   $('content').innerHTML = html`<div class="card card-enter" style="max-width:680px;margin:0 auto">
     <div class="section-title">今日待复习</div>
-    <div id="r-list" class="space-y-2"><span class="text-dim" style="font-size:.75rem">加载中…</span></div>
+    <div id="r-list" class="space-y-2">
+      <div class="skeleton skeleton-block" style="height:72px"></div>
+      <div class="skeleton skeleton-block" style="height:72px"></div>
+      <div class="skeleton skeleton-block" style="height:72px"></div>
+    </div>
   </div>`;
 }
 
@@ -41,7 +45,7 @@ async function load_review() {
           <button class="btn btn-ghost btn-sm" onclick="rateReview(${r.id},1)" style="color:var(--rose);font-size:.65rem;padding:.25rem .5rem">✗ 忘了</button>
         </div>
       </div>`; }).join('')
-    : '<span class="text-dim" style="font-size:.78rem;text-align:center;display:block;padding:2rem">暂无待复习题目，休息一下吧 </span>';
+    : '<div class="text-dim" style="font-size:.78rem;text-align:center;padding:2.5rem 2rem"><svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" style="margin:0 auto .6rem;display:block;opacity:.5"><path d="M20 6L9 17l-5-5"/></svg>今日复习全部完成，做得很好<div style="font-size:.68rem;margin-top:.35rem;opacity:.75">去「练习」刷几道新题，明天会有新的复习安排</div></div>';
   setTimeout(() => renderMath($('r-list')), 100);
 }
 // Anki 式主动回忆：先凭记忆作答，点按钮对照答案，再自评评分

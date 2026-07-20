@@ -52,13 +52,6 @@ def _project2d(pts: list[np.ndarray], elev: float, azim: float) -> np.ndarray:
     return proj
 
 
-def _pt_seg_dist(pt: np.ndarray, a: np.ndarray, b: np.ndarray) -> float:
-    """点到线段的最短距离（2D 欧氏）。"""
-    ab = b - a
-    t = np.dot(pt - a, ab) / max(np.dot(ab, ab), 1e-12)
-    t = max(0.0, min(1.0, t))
-    return float(np.linalg.norm(pt - (a + t * ab)))
-
 
 def _view_score(
     pts: list[np.ndarray],
@@ -100,7 +93,6 @@ def _view_score(
             for c, d in edges[i + 1:]:
                 if a == c or a == d or b == c or b == d:
                     # 共享顶点
-                    shared = a if a == c or a == d else b
                     ab = proj[b] - proj[a]
                     cd = proj[d] - proj[c]
                     len_ab = float(np.linalg.norm(ab))
@@ -152,10 +144,6 @@ def _coerce_points(spec: dict[str, Any]) -> tuple[dict[str, np.ndarray], int]:
         out[name] = arr
     return out, dim
 
-
-def _seg(a: np.ndarray, b: np.ndarray, n: int = 2) -> dict[str, np.ndarray]:
-    """线段采样点字典（供 matplotlib 画线）。"""
-    return {"x": np.linspace(a[0], b[0], n), "y": np.linspace(a[1], b[1], n)}
 
 
 def _right_angle_corner(
@@ -423,11 +411,3 @@ def _equal_ticks(ax, p: np.ndarray, q: np.ndarray, count: int = 2) -> None:
         ax.plot([start[0], end[0]], [start[1], end[1]], color="gray", linewidth=1)
 
 
-def _spread(ax) -> None:
-    """已弃用——保留签名以兼容旧代码。"""
-    pass
-
-
-def _equal_aspect_3d(ax) -> None:
-    """已弃用——保留签名以兼容旧代码。"""
-    pass

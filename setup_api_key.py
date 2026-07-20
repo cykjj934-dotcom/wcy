@@ -49,14 +49,6 @@ def setup_api_key_interactive(provider: str = None, key: str = None):
 
         choice = input("\n请输入选项 (1-7): ").strip()
 
-        providers = {
-            "1": ("zhipu", "智谱 GLM", "https://open.bigmodel.cn/api/paas/v4"),
-            "2": ("deepseek", "DeepSeek", "https://api.deepseek.com/v1"),
-            "3": ("dashscope", "阿里云百炼", "https://dashscope.aliyuncs.com/compatible-mode/v1"),
-            "4": ("siliconflow", "SiliconFlow", "https://api.siliconflow.cn/v1"),
-            "5": ("custom", "自定义", ""),
-        }
-
         if choice == "1":
             provider = "zhipu"
             model = "glm-4.7-flash"

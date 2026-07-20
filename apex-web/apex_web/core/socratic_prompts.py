@@ -3,7 +3,6 @@
 核心目标：让学生自己"想"出来，而不是"听"出来。
 """
 import re
-from typing import Any
 
 
 SOCRATIC_SYSTEM = """你是一位苏格拉底式数学导师，服务对象是 15-18 岁高中生。

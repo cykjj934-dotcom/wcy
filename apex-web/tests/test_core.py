@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import pytest
 
 
 class TestPracticeLogic:
@@ -157,7 +156,6 @@ class TestCockpitLogic:
 
     def test_load_monitor(self):
         from apex_web.core.cockpit import LoadMonitor
-        import time
         monitor = LoadMonitor()
         monitor.record(0.5, "ollama", "ollama", True)
         monitor.record(1.0, "ollama", "ollama", True)

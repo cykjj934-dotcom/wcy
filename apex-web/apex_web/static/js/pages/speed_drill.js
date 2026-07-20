@@ -52,10 +52,22 @@ function render_speed_drill() {
 let _drillTimerIntvl = null;
 
 async function startDrill(level) {
+  if (_drillState.loading) return;
+  _drillState.loading = true;
   _drillState.level = level;
-  showToast('正在抽题…');
+  const arena = $('drill-arena');
+  arena.classList.remove('hidden');
+  $('drill-result').classList.add('hidden');
+  $('drill-q').innerHTML = '<div class="skeleton" style="height:80px"></div><div class="skeleton mt-2" style="height:40px"></div>';
+  $('drill-progress').textContent = '抽题中…';
   try {
     const data = await api(`/speed-drill/?level=${level}&exclude_recent=true&count=15`);
+    if (!data.questions || !data.questions.length) {
+      arena.classList.add('hidden');
+      $('drill-result').classList.remove('hidden');
+      $('drill-result').innerHTML = `<div class="card text-center" style="padding:40px"><div style="font-size:40px">🎯</div><h3 class="mt-2">该难度暂无可练的题</h3><p class="muted mt-1">近期做过的题已被排除，换个难度试试，或过几天再来。</p></div>`;
+      return;
+    }
     _drillState.qs = data.questions;
     _drillState.idx = 0;
     _drillState.answers = {};
@@ -66,11 +78,14 @@ async function startDrill(level) {
       const c = $(`drill-card-${l}`);
       if (c) c.style.borderColor = l===level ? 'var(--primary)' : 'transparent';
     });
-    $('drill-arena').classList.remove('hidden');
-    $('drill-result').classList.add('hidden');
     $('drill-badge').textContent = data.level_name;
     drillShowQ();
-  } catch(e) { showToast('抽题失败: '+e.message, 'error'); }
+  } catch(e) {
+    arena.classList.add('hidden');
+    showToast('抽题失败: '+e.message, 'error');
+  } finally {
+    _drillState.loading = false;
+  }
 }
 
 function drillShowQ() {

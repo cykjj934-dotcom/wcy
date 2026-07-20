@@ -8,7 +8,7 @@ from apex_db import Database
 
 from . import collector
 from .mastery import is_mastered
-from .models import MistakeStats, MistakeType, WeakPoint
+from .models import MistakeStats, WeakPoint
 
 
 def mistake_stats(db: Database, *, now: datetime | None = None) -> MistakeStats:

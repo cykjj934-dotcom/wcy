@@ -9,7 +9,6 @@ from apex_mistakes import (
     MistakeBook,
     MistakeFilter,
     MistakeNotFoundError,
-    MistakeStore,
     MistakeType,
     Severity,
     compute_severity,

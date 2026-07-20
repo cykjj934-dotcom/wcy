@@ -332,22 +332,3 @@ def auto_range(
     return (lo - margin, hi + margin)
 
 
-def detect_piecewise(expr: sp.Expr, sym: sp.Symbol) -> list[dict]:
-    """检测分段函数并返回各段信息。
-
-    通过检查 Piecewise 或 Abs/floor/ceiling/sign 等函数。
-    """
-    pieces: list[dict] = []
-    if isinstance(expr, sp.Piecewise):
-        for e, cond in expr.args:
-            pieces.append({
-                "expression": str(e),
-                "condition": str(cond),
-            })
-    elif expr.has(sp.Abs):
-        # |f(x)| = f(x) when f(x)>=0 else -f(x)
-        inner = expr.args[0] if hasattr(expr, 'args') and expr.args else None
-        if inner:
-            pieces.append({"expression": str(inner), "condition": f"{inner} >= 0"})
-            pieces.append({"expression": str(-inner), "condition": f"{inner} < 0"})
-    return pieces

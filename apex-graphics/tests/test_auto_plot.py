@@ -10,7 +10,6 @@ v6 重写后的回归锁：
 
 from __future__ import annotations
 
-import pytest
 
 from apex_graphics import (
     auto_plot, can_auto_plot, extract_function_expr, figure_json_for,

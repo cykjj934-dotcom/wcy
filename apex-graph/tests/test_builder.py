@@ -62,6 +62,18 @@ def test_build_combined_graph(graph_db: Database) -> None:
     assert any(e.edge_type == "covers" for e in g.edges)
 
 
+def test_build_combined_graph_filters_knowledge_too(graph_db: Database) -> None:
+    """分类筛选同时作用于题目与知识点：三角分类只留 q4 + 三角知识点。"""
+    g = build_combined_graph(graph_db, GraphFilter(category="三角函数"))
+    assert g.node_count == 2  # q4 + k_t
+    kinds = {n.kind for n in g.nodes}
+    assert kinds == {NodeKind.QUESTION, NodeKind.KNOWLEDGE}
+    assert all(
+        (n.kind is NodeKind.KNOWLEDGE and n.category == "三角函数") or n.kind is NodeKind.QUESTION
+        for n in g.nodes
+    )
+
+
 def test_question_mastery(graph_db: Database) -> None:
     ids = graph_db._ids  # type: ignore[attr-defined]
     assert question_mastery(graph_db, ids["q1"]) == 1.0

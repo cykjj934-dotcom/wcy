@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from ..database import Database
-from ..models import KnowledgeTag, QuestionKnowledge
+from ..models import KnowledgeTag
 from . import _engine as E
 
 _TABLE = "knowledge_tags"
@@ -65,10 +65,6 @@ def link_question(
     Returns:
         新关联记录 id；若已存在（UNIQUE 冲突）返回 0。
     """
-    link = QuestionKnowledge(
-        question_id=question_id, knowledge_id=knowledge_id,
-        importance=importance, role=role,
-    )
     with db.transaction() as conn:
         cur = conn.execute(
             "INSERT OR IGNORE INTO question_knowledge "

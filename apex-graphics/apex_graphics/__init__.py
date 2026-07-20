@@ -23,7 +23,7 @@ from ._backend import (
     apply_apex_style,
     get_apex_color,
     get_curve_color,
-    plt,
+    plt as plt,  # 显式再导出：调用方经此切换 matplotlib 后端
 )
 from .auto_plot import (
     auto_plot,

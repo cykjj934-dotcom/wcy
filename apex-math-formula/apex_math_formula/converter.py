@@ -1,6 +1,6 @@
 """公式互转引擎门面。
 
-提供 LaTeX / SymPy / MathML 三格式互转的统一入口。
+提供 LaTeX ↔ SymPy 互转的统一入口。
 """
 
 from __future__ import annotations
@@ -60,59 +60,6 @@ class FormulaConverter:
         except Exception as exc:
             raise FormulaConvertError(
                 f"SymPy → LaTeX 转换失败：{exc}"
-            ) from exc
-
-    @staticmethod
-    def latex_to_mathml(latex: str) -> str:
-        """LaTeX → MathML。
-
-        先将 LaTeX 转为 SymPy，再调用 ``sympy.printing.mathml()`` 生成 MathML。
-
-        Args:
-            latex: LaTeX 数学表达式。
-
-        Returns:
-            MathML 字符串。
-
-        Raises:
-            FormulaConvertError: 转换失败。
-        """
-        try:
-            expr = latex_to_sympy(latex)
-            from sympy.printing.mathml import mathml
-
-            return mathml(expr)
-        except Exception as exc:
-            raise FormulaConvertError(
-                f"LaTeX → MathML 转换失败：{exc}"
-            ) from exc
-
-    @staticmethod
-    def mathml_to_sympy(mathml_str: str) -> sp.Expr:
-        """MathML → SymPy 表达式。
-
-        使用 SymPy 内置的 MathML 解析器（需要 lxml 依赖）。
-
-        Args:
-            mathml_str: MathML 字符串。
-
-        Returns:
-            SymPy 表达式。
-
-        Raises:
-            FormulaConvertError: 转换失败或依赖缺失。
-        """
-        try:
-            from sympy.parsing.mathml import parse_mathml
-
-            return parse_mathml(mathml_str)
-        except ImportError:
-            raise FormulaConvertError(
-                "MathML → SymPy 转换需要安装 lxml。\n修复建议：pip install lxml。"
-            )
-        except Exception as exc:
-            raise FormulaConvertError(
-                f"MathML → SymPy 转换失败：{exc}"
             ) from exc
 
     @staticmethod

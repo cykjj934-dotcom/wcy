@@ -9,7 +9,7 @@ function render_report() {
       </div>
       <div id="report-title" style="font-size:.8rem;color:var(--text-muted)"></div>
     </div>
-    <div id="report-body"><div class="card card-enter" style="padding:2rem;text-align:center"><div class="spinner" style="margin:0 auto"></div></div></div>`;
+    <div id="report-body"><div class="card card-enter" style="padding:1.25rem"><div class="skeleton skeleton-block" style="height:90px;margin-bottom:.75rem"></div><div class="skeleton skeleton-text"></div><div class="skeleton skeleton-text short" style="margin-top:.5rem"></div></div></div>`;
   loadGaokaoPrediction();
   loadReportPeriod(window._reportPeriod || 'weekly');
 }
@@ -67,6 +67,7 @@ function switchReportPeriod(period) {
 async function loadReportPeriod(period) {
   window._reportPeriod = period;
   const bodyEl = $('report-body');
+  bodyEl.innerHTML = `<div class="card card-enter" style="padding:1.25rem"><div class="skeleton skeleton-block" style="height:90px;margin-bottom:.75rem"></div><div class="skeleton skeleton-text"></div><div class="skeleton skeleton-text short" style="margin-top:.5rem"></div></div>`;
   try {
     const [report, trend] = await Promise.all([
       api(`/report/${period}`),
@@ -86,6 +87,31 @@ function renderReportBody(el, report, trend) {
   const changes = report.mastery_changes || [];
   const methodology = report.methodology || [];
   const nextFocus = report.next_focus || [];
+  const periodLabel = window._reportPeriod === 'monthly' ? '本月' : '本周';
+
+  // 三项事实画像：本期做题量 / 正确率 / 最弱模块（纯统计事实，一眼看懂自己）
+  const weakest = weak[0] || null;
+  const profileHtml = `
+    <div class="card card-enter" style="padding:1.1rem 1.25rem;margin-bottom:.25rem">
+      <div class="section-title" style="margin-bottom:.75rem">${periodLabel}学习画像</div>
+      <div class="grid grid-3" style="gap:.75rem">
+        <div style="text-align:center;padding:.75rem;background:var(--surface-rise);border-radius:var(--radius-sm)">
+          <div style="font-size:1.6rem;font-weight:700">${ov.total ?? 0}</div>
+          <div style="font-size:.68rem;color:var(--text-muted)">${periodLabel}做题量</div>
+        </div>
+        <div style="text-align:center;padding:.75rem;background:var(--surface-rise);border-radius:var(--radius-sm)">
+          <div style="font-size:1.6rem;font-weight:700;color:${(ov.accuracy||0) >= 0.7 ? 'var(--success)' : (ov.accuracy||0) >= 0.4 ? 'var(--amber)' : 'var(--rose)'}">${ov.total ? Math.round((ov.accuracy||0)*100) + '%' : '—'}</div>
+          <div style="font-size:.68rem;color:var(--text-muted)">${periodLabel}正确率</div>
+        </div>
+        <div style="text-align:center;padding:.75rem;background:var(--surface-rise);border-radius:var(--radius-sm)">
+          ${weakest
+            ? `<div style="font-size:.92rem;font-weight:700;color:var(--rose);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(weakest.name)}</div>
+               <div style="font-size:.68rem;color:var(--text-muted)">最弱模块 · 掌握度 ${Math.round((weakest.mastery||0)*100)}% <a href="javascript:void(0)" style="color:var(--blue)" onclick="goPracticeWeak()">去练 →</a></div>`
+            : `<div style="font-size:.92rem;font-weight:700;color:var(--text-muted)">—</div>
+               <div style="font-size:.68rem;color:var(--text-muted)">最弱模块 · 数据不足</div>`}
+        </div>
+      </div>
+    </div>`;
 
   const overviewHtml = `
     <div class="grid grid-4" style="gap:.75rem">
@@ -146,7 +172,7 @@ function renderReportBody(el, report, trend) {
       ${nextFocus.length ? `<div class="section-title">下一步建议</div><ul style="font-size:.8rem;color:var(--text-dim);line-height:1.8;padding-left:1.2rem">${nextFocus.map(f=>`<li>${esc(f)}</li>`).join('')}</ul>` : ''}
     </div>` : '';
 
-  el.innerHTML = [overviewHtml, trendHtml, weakHtml, errorsHtml, changesHtml, focusHtml]
+  el.innerHTML = [profileHtml, overviewHtml, trendHtml, weakHtml, errorsHtml, changesHtml, focusHtml]
     .filter(Boolean).map(h => `<div class="section">${h}</div>`).join('');
 }
 

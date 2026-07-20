@@ -31,7 +31,7 @@ def _placeholders(count: int) -> str:
     return ", ".join("?" * count)
 
 
-def _question_masteries(db: Database, question_ids: Iterable[int]) -> dict[int, float]:
+def question_masteries(db: Database, question_ids: Iterable[int]) -> dict[int, float]:
     """批量计算题目掌握度，语义与单题版 :func:`question_mastery` 完全一致。
 
     至多两条 SQL（memory_states 一次、questions 一次），返回 ``{question_id: mastery}``；
@@ -61,7 +61,7 @@ def _question_masteries(db: Database, question_ids: Iterable[int]) -> dict[int, 
     return scores
 
 
-def _knowledge_masteries(db: Database, knowledge_ids: Iterable[int]) -> dict[int, float]:
+def knowledge_masteries(db: Database, knowledge_ids: Iterable[int]) -> dict[int, float]:
     """批量计算知识点掌握度，语义与单知识点版 :func:`knowledge_mastery` 完全一致。
 
     常数条 SQL：知识点-题目关联一次 + 题目掌握度批量（至多两条）。
@@ -78,7 +78,7 @@ def _knowledge_masteries(db: Database, knowledge_ids: Iterable[int]) -> dict[int
     ):
         grouped.setdefault(int(r["knowledge_id"]), []).append(int(r["question_id"]))
     all_qids = {qid for qids in grouped.values() for qid in qids}
-    qm = _question_masteries(db, all_qids)
+    qm = question_masteries(db, all_qids)
     return {
         kid: round(sum(qm.get(qid, 0.0) for qid in qids) / len(qids), 4)
         for kid, qids in grouped.items()
@@ -87,12 +87,12 @@ def _knowledge_masteries(db: Database, knowledge_ids: Iterable[int]) -> dict[int
 
 def question_mastery(db: Database, question_id: int) -> float:
     """计算某题掌握度 0-1：优先用 FSRS 可提取性，否则用正确率。"""
-    return _question_masteries(db, (question_id,)).get(int(question_id), 0.0)
+    return question_masteries(db, (question_id,)).get(int(question_id), 0.0)
 
 
 def knowledge_mastery(db: Database, knowledge_id: int) -> float:
     """知识点掌握度：其关联题目掌握度的平均。"""
-    return _knowledge_masteries(db, (knowledge_id,)).get(int(knowledge_id), 0.0)
+    return knowledge_masteries(db, (knowledge_id,)).get(int(knowledge_id), 0.0)
 
 
 def _question_rows(db: Database, flt: GraphFilter | None):
@@ -116,7 +116,7 @@ def build_question_graph(db: Database, flt: GraphFilter | None = None) -> GraphD
     """
     rows = _question_rows(db, flt)
     ids = {int(r["id"]) for r in rows}
-    masteries = _question_masteries(db, ids)
+    masteries = question_masteries(db, ids)
 
     nodes: list[Node] = []
     for r in rows:
@@ -161,7 +161,7 @@ def build_knowledge_graph(db: Database, category: str | None = None) -> GraphDat
     rows = db.query_all(sql, params)
 
     ids = {int(r["id"]) for r in rows}
-    masteries = _knowledge_masteries(db, ids)
+    masteries = knowledge_masteries(db, ids)
 
     nodes: list[Node] = []
     for r in rows:
@@ -206,9 +206,13 @@ def build_knowledge_graph(db: Database, category: str | None = None) -> GraphDat
 
 
 def build_combined_graph(db: Database, flt: GraphFilter | None = None) -> GraphData:
-    """构建题目 + 知识点混合图谱，边=题目所属知识点关联。"""
+    """构建题目 + 知识点混合图谱，边=题目所属知识点关联。
+
+    筛选条件同时作用于题目与知识点：带 category 时只保留该分类下的
+    题目和知识点，避免"筛了题目却涌入全量知识点"的语义错误。
+    """
     q_graph = build_question_graph(db, flt)
-    k_graph = build_knowledge_graph(db)
+    k_graph = build_knowledge_graph(db, category=flt.category if flt else None)
     nodes = q_graph.nodes + k_graph.nodes
     edges = list(q_graph.edges) + list(k_graph.edges)
 

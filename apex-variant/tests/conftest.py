@@ -2,13 +2,10 @@
 
 from __future__ import annotations
 
-import json
-from pathlib import Path
-from typing import Any, Callable, Iterator
+from typing import Any, Iterator
 
 import pytest
 
-from apex_config import AppConfig
 from apex_db import Database, migrate
 from apex_db.crud import questions as questions_crud
 from apex_db.models import Question

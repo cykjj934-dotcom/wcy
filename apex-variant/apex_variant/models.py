@@ -38,11 +38,6 @@ class VariantGrade(str, Enum):
     GOOD = "良好"  # 相似度 0.5-0.7：可以接受
     POOR = "差"  # 相似度 >0.7：换汤不换药，丢弃
 
-    @property
-    def acceptable(self) -> bool:
-        """优秀与良好视为合格变式。"""
-        return self in (VariantGrade.EXCELLENT, VariantGrade.GOOD)
-
 
 @dataclass(slots=True)
 class ErrorCause:

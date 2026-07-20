@@ -167,7 +167,7 @@ def test_mask_secret_custom_visible() -> None:
     assert mask_secret("abcdefgh", visible=2) == "ab***gh"
 
 
-def test_mask_secret_short_all_masked() -> None:
+def test_mask_secret_short_all_masked_custom_visible() -> None:
     # 长度不超过 2*visible 时整体遮罩
     assert mask_secret("abcdef", visible=3) == "******"
 

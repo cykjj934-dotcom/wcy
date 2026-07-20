@@ -43,6 +43,27 @@ def _get_router():
     return get_airouter()
 
 
+@router.get("/status")
+def cockpit_status() -> dict[str, Any]:
+    """训练舱引擎状态徽标：当前引擎、云端/本地可用性、降级与延迟。
+
+    数据全部来自 AIRouter.health_report()（设置页同源），
+    Ollama 探测结果在核心层有 TTL 缓存，不会每次刷新都真发 HTTP。
+    """
+    r = _get_router()
+    hr = r.health_report()
+    load = hr["load"]["overall"]
+    return {
+        "engine": hr["engine"],
+        "api_ready": hr["api"]["ready"],
+        "api_provider": hr["api"]["provider"] if hr["api"]["ready"] else None,
+        "ollama_ready": hr["ollama"]["ready"],
+        "degraded": r._monitor.is_degraded(),  # noqa: SLF001
+        "avg_ms": load.get("avg_ms"),
+        "error_rate": load.get("error_rate"),
+    }
+
+
 @router.post("/")
 def cockpit(req: CockpitRequest) -> CockpitResponse:
     """AI 训练舱主入口（阻塞端点 → 普通 def 进线程池）。

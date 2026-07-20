@@ -10,7 +10,6 @@ from typing import Any
 
 from apex_db import Database
 from apex_db.crud import reviews as reviews_crud
-from apex_db.models import Tag
 
 # (名称, 颜色, 分组)
 SYSTEM_TAGS: list[dict[str, str]] = [

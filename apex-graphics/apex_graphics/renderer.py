@@ -13,7 +13,7 @@ import io
 from pathlib import Path
 from typing import Any
 
-from ._backend import get_apex_color, plt
+from ._backend import plt
 from .exceptions import RenderError, UnsupportedFormatError
 from .models import OutputFormat, PlotResult
 

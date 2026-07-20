@@ -8,33 +8,31 @@ from .exceptions import EmptyGraphError
 from .models import Community, GraphData, Node
 
 
-def _graph_of(data: GraphData | nx.Graph) -> nx.Graph:
-    return data if isinstance(data, nx.Graph) else data.to_networkx()
+def _graph_of(data: GraphData) -> nx.Graph:
+    return data.to_networkx()
 
 
 def find_hubs(data: GraphData, *, top: int = 5) -> list[Node]:
-    """找出连接最多的枢纽节点（按度中心性排序）。
+    """找出连接最强的枢纽节点（按边权加权的度中心性排序）。
 
     Args:
         data: 图谱数据。
         top: 返回前 N 个。
 
     Returns:
-        枢纽节点列表（按连接度降序）。
+        枢纽节点列表（按加权连接度降序）。
     """
     g = _graph_of(data)
     if g.number_of_nodes() == 0:
         return []
-    degrees = sorted(g.degree, key=lambda x: x[1], reverse=True)
-    id_to_node = {n.id: n for n in data.nodes}
-    return [id_to_node[nid] for nid, deg in degrees[:top] if deg > 0 and nid in id_to_node]
+    degrees = sorted(g.degree(weight="weight"), key=lambda x: x[1], reverse=True)
+    return [node for nid, deg in degrees[:top] if deg > 0 and (node := data.get_node(nid))]
 
 
 def isolated_nodes(data: GraphData) -> list[Node]:
     """返回完全没有连接的孤立节点。"""
     g = _graph_of(data)
-    id_to_node = {n.id: n for n in data.nodes}
-    return [id_to_node[nid] for nid in nx.isolates(g) if nid in id_to_node]
+    return [node for nid in nx.isolates(g) if (node := data.get_node(nid))]
 
 
 def detect_communities(data: GraphData) -> list[Community]:
@@ -66,10 +64,9 @@ def detect_communities(data: GraphData) -> list[Community]:
 
 def _community_label(data: GraphData, node_ids: list[str]) -> str:
     """用社区内最常见的分类作为社区标签。"""
-    id_to_node = {n.id: n for n in data.nodes}
     cats: dict[str, int] = {}
     for nid in node_ids:
-        node = id_to_node.get(nid)
+        node = data.get_node(nid)
         if node and node.category:
             cats[node.category] = cats.get(node.category, 0) + 1
     if not cats:

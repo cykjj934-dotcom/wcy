@@ -16,15 +16,13 @@ import sympy as sp
 from sympy.parsing.sympy_parser import parse_expr, standard_transformations, implicit_multiplication_application
 
 from ._backend import apex_style, get_apex_color, get_curve_color, plt
-from .models import Asymptote, KeyPoint, KeyPointType, OutputFormat, PlotMetadata, PlotResult
+from .models import Asymptote, KeyPoint, KeyPointType, PlotMetadata, PlotResult
 from .adaptive_sample import adaptive_sample
 from .utils import (
     auto_range,
-    detect_piecewise,
     find_asymptotes,
     find_key_points,
     main_symbol,
-    sample,
     to_expr,
 )
 
@@ -481,14 +479,6 @@ def _parse_condition(
         return (float(nums[0]), float(nums[1]), True, True)
     return (lo, hi, False, False)
 
-
-def _parse_condition_range(
-    cond_str: str,
-    default_range: tuple[float, float],
-) -> tuple[float, float]:
-    """兼容旧签名：只要区间不要开闭。"""
-    lo, hi, _, _ = _parse_condition(cond_str, default_range)
-    return (lo, hi)
 
 
 def _safe_point(func, x: float) -> float:

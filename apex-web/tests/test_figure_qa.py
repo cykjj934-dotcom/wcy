@@ -5,7 +5,6 @@ v5.9 修复：spec_plot 模块从未提交到仓库，测试通过 monkeypatch �
 
 from __future__ import annotations
 
-from pathlib import Path
 from unittest.mock import MagicMock
 import sys
 

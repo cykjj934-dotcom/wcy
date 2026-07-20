@@ -16,7 +16,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 from .admin import _open_user_db
@@ -146,7 +146,7 @@ def create_homework(req: HomeworkRequest) -> dict[str, Any]:
 
     返回作业 ID + 题目列表，前端可将 homework_id 发给老师确认。
     """
-    admin = require_teacher()
+    require_teacher()
     db = get_main_db()
 
     criteria = {
@@ -208,7 +208,7 @@ def get_homework(homework_id: str) -> dict[str, Any]:
 @router.post("/exam/paper", response_model=HomeworkResponse)
 def create_exam_paper(req: ExamPaperRequest) -> dict[str, Any]:
     """自动组卷：按类别分布 + 难度分布 + 题型分布生成试卷。"""
-    admin = require_teacher()
+    require_teacher()
     db = get_main_db()
 
     questions: list[dict] = []
@@ -295,7 +295,7 @@ def create_intervention(req: InterventionRequest) -> dict[str, Any]:
     v6.3 修复：掌握度数据在**每个学生自己的库**里（user_knowledge_states 不带
     user_id，整库即用户）——旧实现查主库只能看到管理员自己的数据。
     """
-    admin = require_teacher()
+    require_teacher()
     db = get_main_db()
 
     kp_names = {int(r["id"]): r["name"] for r in db.query_all(

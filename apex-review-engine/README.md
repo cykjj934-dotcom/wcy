@@ -35,12 +35,15 @@ for p in review.weak_points:
     print(p.name, p.level, "推荐", p.recommended_question_ids)
 ```
 
-三维知识图谱：
+薄弱点练习推送：
 
 ```python
-from apex_review_engine import render_graph_html, push_for_weak_points
-html = render_graph_html(db, category="函数")        # 交互式（PyVis/vis-network）
+from apex_review_engine import push_for_weak_points
+for p in push_for_weak_points(db, top=5):
+    print(p.knowledge_name, "推荐题目", p.recommended_question_ids)
 ```
+
+知识图谱构建与可视化由 apex-graph（数据）+ 前端 D3（渲染）负责。
 
 ## 模块结构
 
@@ -48,7 +51,7 @@ html = render_graph_html(db, category="函数")        # 交互式（PyVis/vis-n
 |------|------|
 | `weekly.py` / `monthly.py` / `quarterly.py` | 周/月/季度复盘编排 + 持久化 |
 | `mistake_book.py` | 避坑手册生成与渲染 |
-| `knowledge_graph.py` | 三维知识图谱（复用 apex-graph） |
+| `weak_point.py` | 薄弱点分析与推送（掌握度数据复用 apex-graph） |
 | `methodology.py` | 本期方法论提炼 |
 | `weak_point.py` | 薄弱点分析与推送 |
 | `statistics.py` | 统计 + 快照 + 持久化 |

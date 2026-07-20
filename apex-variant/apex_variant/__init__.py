@@ -8,7 +8,7 @@
 典型用法::
 
     from apex_variant import analyze_error_cause, local_generate
-    cause = analyze_error_cause(content, user_answer="2", correct_answer="±2")
+    cause = analyze_error_cause(user_answer="2", correct_answer="±2")
     variants = local_generate(cause, content, 3)
 """
 

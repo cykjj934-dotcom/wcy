@@ -264,7 +264,6 @@ def import_pack(
         ResourcePackSignatureError / ResourcePackError: 校验失败。
     """
     verify_pack(path, trusted_public_key=trusted_public_key)
-    pack = load_pack(path)
 
     from . import achievements as ach_mod
     from . import knowledge_tree as kt_mod

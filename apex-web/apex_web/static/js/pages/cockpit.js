@@ -19,6 +19,7 @@ function render_cockpit() {
           <input type="checkbox" id="c-guided" onchange="toggleGuidedMode()" style="accent-color:var(--violet)">
           <span>引导模式</span>
         </label>
+        <span id="c-engine-badge" style="margin-left:auto;font-size:.65rem;color:var(--text-muted);display:flex;align-items:center;gap:.35rem"></span>
       </div>
       <div id="c-guided-hint" class="hidden" style="padding:.35rem 1rem;font-size:.68rem;color:var(--violet);background:rgba(157,140,255,.06);border-bottom:1px solid var(--border)">AI 将通过提问引导你思考，不会直接给答案</div>
       <div id="c-chat" style="flex:1;overflow-y:auto;padding:1rem;display:flex;flex-direction:column;gap:.75rem">
@@ -36,6 +37,35 @@ function render_cockpit() {
   attachMathKeyboards();
   loadCockpitTopics();
   loadGuidedModePref();
+  loadCockpitStatus();
+}
+
+// 引擎状态徽标：让学生知道当前是云端 API 还是本地引擎、是否降级
+async function loadCockpitStatus() {
+  const badge = $('c-engine-badge');
+  if (!badge) return;
+  try {
+    const s = await api('/cockpit/status');
+    let dot, text, color;
+    if (s.degraded) {
+      color = 'var(--amber)';
+      text = '引擎不稳定（错误率偏高），回答可能变慢';
+    } else if (s.api_ready) {
+      color = 'var(--emerald)';
+      text = `云端 API（${esc(s.api_provider || '')}）在线`;
+    } else if (s.ollama_ready) {
+      color = 'var(--blue)';
+      text = '本地引擎运行中（断网可用，质量略降）';
+    } else {
+      color = 'var(--rose)';
+      text = 'AI 引擎未配置，请到设置页配置';
+    }
+    if (s.avg_ms != null && !s.degraded) text += ` · 平均 ${(s.avg_ms / 1000).toFixed(1)}s`;
+    badge.innerHTML = `<span style="width:7px;height:7px;border-radius:50%;background:${color};flex-shrink:0"></span><span>${text}</span>`;
+    badge.title = `引擎：${esc(s.engine || '')}`;
+  } catch (e) {
+    badge.innerHTML = '';
+  }
 }
 
 function toggleGuidedMode() {
@@ -74,7 +104,7 @@ async function startCockpit() {
   S.cockpitTopic = $('c-topic').value;
   S.cockpitDiff = parseInt($('c-diff').value);
   S.cockpitHistory = [];
-  $('c-chat').innerHTML = '<div class="text-dim text-center" style="padding:3rem">正在出题…</div>';
+  $('c-chat').innerHTML = '<div class="text-dim text-center" style="padding:3rem"><div class="spinner" style="margin:0 auto .5rem"></div>正在出题…</div>';
   try {
     const res = await api('/cockpit/', {
       method: 'POST',

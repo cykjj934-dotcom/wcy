@@ -143,7 +143,7 @@ async def lifespan(app: FastAPI):
     except Exception:  # noqa: BLE001 - 扩容失败不影响启动
         _logger.warning("线程池扩容失败，沿用默认并发额度", exc_info=True)
     # 使用 context.py 的锁保护初始化，避免与 get_context() 竞争
-    from apex_web.api.context import get_context, get_main_db, set_app, _app
+    from apex_web.api.context import get_main_db
     if _app is None:
         apex = ApexApp()
         apex.initialize()
@@ -225,7 +225,6 @@ def health() -> dict[str, Any]:
 
     # 1) DB 健康
     try:
-        from apex_db import Database
         from apex_web.api.context import get_context
         ctx = get_context()
         ok = ctx.db.integrity_check()

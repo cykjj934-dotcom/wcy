@@ -36,11 +36,6 @@ class OptimizeResult:
     loss_after: float
     sample_count: int
 
-    @property
-    def improved(self) -> bool:
-        return self.loss_after < self.loss_before
-
-
 def compute_loss(
     parameters: tuple[float, ...],
     sequences: list[CardSequence],

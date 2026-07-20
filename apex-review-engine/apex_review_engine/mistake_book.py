@@ -6,7 +6,6 @@
 
 from __future__ import annotations
 
-from typing import Any
 
 from apex_db import Database
 from apex_db.crud import knowledge as knowledge_crud

@@ -45,6 +45,15 @@ def mastery_color(mastery: float) -> str:
     return MASTERY_WEAK
 
 
+def mastery_label(mastery: float) -> str:
+    """掌握度文案（与颜色同一套阈值，前端不要自己再硬编码阈值）。"""
+    if mastery >= 0.7:
+        return "掌握"
+    if mastery >= 0.4:
+        return "一般"
+    return "薄弱"
+
+
 @dataclass(slots=True)
 class Node:
     """图谱节点。"""
@@ -76,6 +85,10 @@ class GraphData:
 
     nodes: list[Node] = field(default_factory=list)
     edges: list[Edge] = field(default_factory=list)
+    _index: dict[str, Node] = field(default_factory=dict, init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        self._index = {n.id: n for n in self.nodes}
 
     @property
     def node_count(self) -> int:
@@ -86,13 +99,10 @@ class GraphData:
         return len(self.edges)
 
     def node_ids(self) -> set[str]:
-        return {n.id for n in self.nodes}
+        return set(self._index)
 
     def get_node(self, node_id: str) -> Node | None:
-        for n in self.nodes:
-            if n.id == node_id:
-                return n
-        return None
+        return self._index.get(node_id)
 
     def to_networkx(self) -> nx.Graph:
         """转换为无向 networkx 图（用于分析）。"""

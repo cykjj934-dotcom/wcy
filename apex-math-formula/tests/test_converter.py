@@ -1,4 +1,4 @@
-"""apex-math-formula LaTeX/SymPy/MathML 互转测试。"""
+"""apex-math-formula LaTeX/SymPy 互转测试。"""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from apex_math_formula.validator import normalize_latex, validate_latex
 
 
 class TestFormulaConverter:
-    """LaTeX ↔ SymPy ↔ MathML 互转。"""
+    """LaTeX ↔ SymPy 互转。"""
 
     def test_polynomial(self):
         """多项式转换。"""
@@ -81,21 +81,6 @@ class TestFormulaConverter:
         fc = FormulaConverter()
         assert fc.are_equivalent(r"x^2 - 1", r"(x-1)(x+1)")
         assert not fc.are_equivalent(r"x^2", r"x^3")
-
-    def test_latex_to_mathml(self):
-        """LaTeX → MathML 转换（单向）。"""
-        fc = FormulaConverter()
-        mathml = fc.latex_to_mathml(r"x^2 + 2x + 1")
-        assert mathml  # 应返回非空字符串
-        assert isinstance(mathml, str)
-
-    def test_mathml_unsupported_import(self):
-        """MathML 解析模块不可用时应提供清晰的错误消息。"""
-        pytest.importorskip("lxml", reason="MathML 解析需要 lxml")
-        try:
-            from sympy.parsing.mathml import parse_mathml  # noqa: F401
-        except ImportError:
-            pytest.skip("sympy.parsing.mathml 不可用")
 
     def test_absolute_value(self):
         """绝对值转换。"""

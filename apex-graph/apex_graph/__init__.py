@@ -23,7 +23,9 @@ from .builder import (
     build_combined_graph,
     build_knowledge_graph,
     build_question_graph,
+    knowledge_masteries,
     knowledge_mastery,
+    question_masteries,
     question_mastery,
 )
 from .exceptions import EmptyGraphError, GraphError
@@ -35,6 +37,7 @@ from .models import (
     NodeKind,
     category_color,
     mastery_color,
+    mastery_label,
 )
 
 __all__ = [
@@ -54,8 +57,11 @@ __all__ = [
     "find_hubs",
     "graph_stats",
     "isolated_nodes",
+    "knowledge_masteries",
     "knowledge_mastery",
     "mastery_color",
+    "mastery_label",
+    "question_masteries",
     "question_mastery",
 ]
 

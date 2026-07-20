@@ -65,7 +65,6 @@ def map_error_to_variant_type(error_type: str) -> VariantType:
 
 
 def analyze_error_cause(
-    problem_content: str,
     *,
     error_type: str | None = None,
     user_answer: str = "",
@@ -79,7 +78,6 @@ def analyze_error_cause(
     的本地 ``diagnose`` 推断错误类型（不调用 AI）。
 
     Args:
-        problem_content: 原题文本。
         error_type: 已知错误类型中文名（可选，优先使用）。
         user_answer: 用户作答（用于本地诊断）。
         correct_answer: 标准答案（用于本地诊断）。
@@ -90,7 +88,7 @@ def analyze_error_cause(
         :class:`ErrorCause`，含错误类型、变式类型、置信度等。
 
     Examples:
-        >>> c = analyze_error_cause("求定义域", error_type="定义域错误")
+        >>> c = analyze_error_cause(error_type="定义域错误")
         >>> c.variant_type is VariantType.DOMAIN_TRAP
         True
     """

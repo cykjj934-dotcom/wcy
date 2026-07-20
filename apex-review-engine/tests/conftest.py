@@ -2,14 +2,11 @@
 
 from __future__ import annotations
 
-import json
 from datetime import date
-from pathlib import Path
-from typing import Any, Callable, Iterator
+from typing import Iterator
 
 import pytest
 
-from apex_config import AppConfig
 from apex_db import Database, migrate
 from apex_db.crud import attempts as attempts_crud
 from apex_db.crud import knowledge as knowledge_crud

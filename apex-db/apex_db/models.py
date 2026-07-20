@@ -285,20 +285,6 @@ class Review:
 
 
 @dataclass(slots=True)
-class FormulaVersion:
-    """公式版本表（LaTeX + MathML + SymPy AST 三格式存储）。"""
-
-    question_id: int
-    field_name: str
-    latex: str
-    mathml: str | None = None
-    sympy_expr: str | None = None
-    content_hash: str = ""
-    created_at: str | None = None
-    id: int | None = None
-
-
-@dataclass(slots=True)
 class KnowledgePoint:
     """知识点表（对标新课标2025修订版，156个知识点）。"""
 
@@ -317,16 +303,6 @@ class KnowledgePoint:
     core_competencies: str = "[]"
     common_mistakes: str = "[]"
     created_at: str | None = None
-    id: int | None = None
-
-
-@dataclass(slots=True)
-class UserQuestionState:
-    """用户题目状态（一键跳过/掌握标记）。"""
-
-    question_id: int
-    state: str = "normal"  # normal/skipped_too_easy/skipped_too_hard/mastered
-    marked_at: str | None = None
     id: int | None = None
 
 

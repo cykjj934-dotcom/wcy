@@ -195,6 +195,16 @@ class TestCockpit:
         data = r.json()
         assert "reply" in data
 
+    def test_cockpit_status(self, client):
+        """引擎状态徽标端点：字段齐全，可用性为布尔。"""
+        r = client.get("/api/cockpit/status")
+        assert r.status_code == 200
+        data = r.json()
+        assert isinstance(data["api_ready"], bool)
+        assert isinstance(data["ollama_ready"], bool)
+        assert isinstance(data["degraded"], bool)
+        assert "engine" in data
+
 
 
 

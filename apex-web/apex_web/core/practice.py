@@ -973,7 +973,6 @@ def check_answer(db: Database, qid: int, user_answer: str, *,
 def _check_answer_impl(db: Database, qid: int, user_answer: str, *,
                        allow_ai: bool = False) -> dict[str, Any]:
     from apex_db.crud import questions as questions_crud
-    from apex_db.crud import solutions as solutions_crud
 
     result: dict[str, Any] = {
         "correct": None,
@@ -1308,7 +1307,7 @@ def generate_variant(db: Database, qid: int, *, count: int = 1) -> list[dict[str
     # 第二级：模板库兜底
     def _gen() -> list[dict[str, Any]]:
         cause = analyze_error_cause(
-            question.content, correct_answer=_strip_math(question.answer or ""),
+            correct_answer=_strip_math(question.answer or ""),
             knowledge_points=names,
         )
         return [c.to_dict() for c in local_generate(cause, question.content, count)]

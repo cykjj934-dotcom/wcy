@@ -102,15 +102,6 @@ class ImportResult:
     def duplicate_count(self) -> int:
         return len(self.duplicates)
 
-    def error_report(self) -> str:
-        """生成可读的错误报告。"""
-        lines = [f"导入完成：成功 {self.success_count}，失败 {self.fail_count}，"
-                 f"重复 {self.duplicate_count}。"]
-        for f in self.failures + self.duplicates:
-            preview = (f.raw_content[:30] + "…") if len(f.raw_content) > 30 else f.raw_content
-            lines.append(f"  [第{f.index}题] {f.reason.value}：{preview}（{f.detail}）")
-        return "\n".join(lines)
-
 
 @dataclass(slots=True)
 class ImportPreview:
@@ -122,10 +113,6 @@ class ImportPreview:
     @property
     def count(self) -> int:
         return len(self.questions)
-
-    @property
-    def valid_count(self) -> int:
-        return sum(1 for q in self.questions if q.is_valid)
 
 
 @dataclass(slots=True)

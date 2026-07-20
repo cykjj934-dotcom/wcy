@@ -54,7 +54,6 @@ def weekly_print(user_id: int = Query(default=0)):
     不带 user_id：当前用户看自己。带 user_id：仅管理员，跨库看指定学生
     （主库连接 ATTACH 学生个人库，questions 等内容表在主库解析）。
     """
-    import sqlite3
 
     from fastapi.responses import HTMLResponse
 

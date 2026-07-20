@@ -220,14 +220,26 @@ async function generateExam() {
 }
 
 let _examChoice = {};   // { qid: Set(选中字母) }，交卷时统一收集
+let _examQOrder = [];   // 题号顺序 [qid, ...]（答题卡用）
+let _examMarks = new Set();  // 已标记题（答题卡黄点）
+let _examCurrent = null;     // 当前题 qid（答题卡高亮）
 
 function renderExamBody(data) {
   _examChoice = {};
+  _examQOrder = [];
+  _examMarks = new Set();
+  _examCurrent = null;
   let qNum = 0;
-  let html_str = `<div style="position:sticky;top:0;z-index:10;background:var(--surface);padding:.6rem 1rem;border:1px solid var(--border);border-radius:var(--radius);display:flex;align-items:center;justify-content:space-between;margin-bottom:1rem;gap:.5rem;flex-wrap:wrap">
-    <span style="font-size:.8rem;color:var(--text-muted)">${data.paper ? `<b>${esc(data.paper.title)}</b> · ` : ''}满分 <strong>${Math.round(data.total_score)}</strong> 分 · ${data.duration_minutes} 分钟</span>
-    <span id="exam-countdown" style="font-size:1.1rem;font-weight:700;color:var(--error);font-variant-numeric:tabular-nums">--:--</span>
-    <button class="btn btn-primary btn-sm" onclick="submitExam()">交卷</button>
+  let html_str = `<div style="position:sticky;top:0;z-index:10;background:var(--surface);padding:.6rem 1rem;border:1px solid var(--border);border-radius:var(--radius);margin-bottom:1rem">
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:.5rem;flex-wrap:wrap">
+      <span style="font-size:.8rem;color:var(--text-muted)">${data.paper ? `<b>${esc(data.paper.title)}</b> · ` : ''}满分 <strong>${Math.round(data.total_score)}</strong> 分 · ${data.duration_minutes} 分钟</span>
+      <span style="display:flex;align-items:center;gap:.75rem">
+        <span id="exam-answered-count" style="font-size:.72rem;color:var(--text-muted)"></span>
+        <span id="exam-countdown" style="font-size:1.1rem;font-weight:700;color:var(--error);font-variant-numeric:tabular-nums">--:--</span>
+        <button class="btn btn-primary btn-sm" onclick="submitExam()">交卷</button>
+      </span>
+    </div>
+    <div id="exam-card" style="display:flex;flex-wrap:wrap;gap:.35rem;margin-top:.55rem"></div>
   </div>`;
 
   data.sections.forEach((sec, si) => {
@@ -235,9 +247,13 @@ function renderExamBody(data) {
     html_str += `<div class="card card-enter" style="margin-bottom:1rem;padding:1.25rem"><div class="section-title">第${si+1}节 — ${esc(sec.section)}（${scoreLabel}共 ${sec.questions.length} 题）</div>`;
     sec.questions.forEach(q => {
       qNum += 1;
+      _examQOrder.push(q.id);
       const isChoice = q.question_type === 'single_choice' || q.question_type === 'multi_choice';
-      html_str += `<div style="margin-bottom:1.25rem;padding-bottom:1.25rem;border-bottom:1px solid var(--border)">
-        <div style="font-size:.72rem;color:var(--text-muted);margin-bottom:.4rem">第 ${qNum} 题（${q.score}分）· ${esc(q.category)}${q.question_type === 'multi_choice' ? ' · <span style="color:var(--violet)">多选</span>' : ''}</div>
+      html_str += `<div id="exam-qbox-${q.id}" style="margin-bottom:1.25rem;padding-bottom:1.25rem;border-bottom:1px solid var(--border)">
+        <div style="font-size:.72rem;color:var(--text-muted);margin-bottom:.4rem;display:flex;align-items:center;gap:.5rem">
+          <span>第 ${qNum} 题（${q.score}分）· ${esc(q.category)}${q.question_type === 'multi_choice' ? ' · <span style="color:var(--violet)">多选</span>' : ''}</span>
+          <button class="btn btn-ghost btn-sm" id="exam-mark-${q.id}" onclick="examToggleMark(${q.id})" style="margin-left:auto;font-size:.62rem;padding:.1rem .45rem;color:var(--text-muted)">标记</button>
+        </div>
         ${figureBlock(q, { noOptIn: true, placeholder: false })}
         <div style="font-size:.9rem;line-height:1.85;margin-bottom:.6rem" id="exam-q-${q.id}">${esc(q.content)}</div>`;
       if (isChoice && (q.options || []).length) {
@@ -260,12 +276,94 @@ function renderExamBody(data) {
   $('exam-body').classList.remove('hidden');
   $('exam-result').classList.add('hidden');
   attachMathKeyboards();
+  renderExamCard();
+  // 填空/解答输入 → 刷新答题卡；滚动 → 同步当前题高亮
+  $('exam-body').addEventListener('input', e => {
+    if (e.target.id && e.target.id.startsWith('exam-a-')) updateExamCardCell(parseInt(e.target.id.slice(7)));
+  });
+  window.removeEventListener('scroll', _examScrollSpy);
+  window.addEventListener('scroll', _examScrollSpy, { passive: true });
   // 渲染公式（题干 + 选项）
   whenMathReady(() => data.sections.forEach(sec => sec.questions.forEach(q => {
     renderMath($(`exam-q-${q.id}`));
     const opts = $(`exam-opts-${q.id}`);
     if (opts) renderMath(opts);
   })));
+}
+
+// ── 答题卡 ──────────────────────────────────────────────────
+function _examAnswered(qid) {
+  const sel = _examChoice[qid];
+  if (sel) return sel.size > 0;
+  const ta = $(`exam-a-${qid}`);
+  return !!(ta && ta.value.trim());
+}
+
+function renderExamCard() {
+  const el = $('exam-card');
+  if (!el) return;
+  el.innerHTML = _examQOrder.map((qid, i) =>
+    `<button id="exam-cell-${qid}" onclick="examScrollToQ(${qid})" title="第 ${i+1} 题"
+      style="position:relative;width:34px;height:34px;min-width:44px;min-height:44px;border-radius:6px;border:1.5px solid var(--border);background:var(--surface-rise);font-size:.72rem;font-weight:600;color:var(--text-muted);cursor:pointer;display:flex;align-items:center;justify-content:center">${i+1}</button>`
+  ).join('');
+  _examQOrder.forEach(qid => updateExamCardCell(qid));
+}
+
+function updateExamCardCell(qid) {
+  const cell = $(`exam-cell-${qid}`);
+  if (!cell) return;
+  const answered = _examAnswered(qid);
+  cell.style.background = answered ? 'rgba(69,179,132,.18)' : 'var(--surface-rise)';
+  cell.style.borderColor = qid === _examCurrent ? 'var(--blue)' : answered ? 'var(--emerald)' : 'var(--border)';
+  cell.style.color = answered ? 'var(--emerald)' : 'var(--text-muted)';
+  // 标记黄点
+  cell.querySelector('.exam-mark-dot')?.remove();
+  if (_examMarks.has(qid)) {
+    const dot = document.createElement('span');
+    dot.className = 'exam-mark-dot';
+    dot.style.cssText = 'position:absolute;top:2px;right:2px;width:7px;height:7px;border-radius:50%;background:var(--amber)';
+    cell.appendChild(dot);
+  }
+  // 已答计数
+  const done = _examQOrder.filter(q => _examAnswered(q)).length;
+  const cnt = $('exam-answered-count');
+  if (cnt) cnt.textContent = `已答 ${done}/${_examQOrder.length}`;
+}
+
+function examScrollToQ(qid) {
+  _examCurrent = qid;
+  _examQOrder.forEach(q => updateExamCardCell(q));
+  const box = $(`exam-qbox-${qid}`);
+  if (box) {
+    const y = box.getBoundingClientRect().top + window.scrollY - 130;
+    window.scrollTo({ top: y, behavior: 'smooth' });
+  }
+}
+
+function examToggleMark(qid) {
+  _examMarks.has(qid) ? _examMarks.delete(qid) : _examMarks.add(qid);
+  const btn = $(`exam-mark-${qid}`);
+  if (btn) btn.style.color = _examMarks.has(qid) ? 'var(--amber)' : 'var(--text-muted)';
+  updateExamCardCell(qid);
+}
+
+// 滚动时同步"当前题"（节流 150ms）
+let _examSpyTimer = null;
+function _examScrollSpy() {
+  if (_examSpyTimer) return;
+  _examSpyTimer = setTimeout(() => {
+    _examSpyTimer = null;
+    if (!$('exam-card') || !_examQOrder.length) return;
+    let cur = _examQOrder[0];
+    for (const qid of _examQOrder) {
+      const box = $(`exam-qbox-${qid}`);
+      if (box && box.getBoundingClientRect().top <= 160) cur = qid;
+    }
+    if (cur !== _examCurrent) {
+      _examCurrent = cur;
+      _examQOrder.forEach(q => updateExamCardCell(q));
+    }
+  }, 150);
 }
 
 function examToggleChoice(qid, key, isMulti) {
@@ -279,6 +377,7 @@ function examToggleChoice(qid, key, isMulti) {
     el.style.borderColor = on ? 'var(--blue)' : 'var(--border)';
     el.style.background = on ? 'rgba(91,141,239,.08)' : 'var(--surface-rise)';
   });
+  updateExamCardCell(qid);
 }
 
 function startExamTimer(totalSecs) {
@@ -293,8 +392,21 @@ function startExamTimer(totalSecs) {
 }
 
 async function submitExam() {
-  clearInterval(_examTimerIntvl);
   if (!_exam) return;
+  // 交卷前给一次检查机会：报告未答/标记题数（不阻拦，只提醒）
+  const total = _examQOrder.length;
+  if (total) {
+    const undone = _examQOrder.filter(q => !_examAnswered(q)).length;
+    const marked = _examQOrder.filter(q => _examMarks.has(q)).length;
+    if (undone || marked) {
+      const parts = [];
+      if (undone) parts.push(`${undone} 题未作答`);
+      if (marked) parts.push(`${marked} 题已标记`);
+      if (!confirm(`${parts.join('，')}。确定现在交卷吗？`)) return;
+    }
+  }
+  clearInterval(_examTimerIntvl);
+  window.removeEventListener('scroll', _examScrollSpy);
   const answers = {};
   _exam.sections.forEach(sec => sec.questions.forEach(q => {
     const sel = _examChoice[q.id];

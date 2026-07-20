@@ -1,6 +1,6 @@
 ---
 name: apex-review-engine
-description: Project Apex 复盘引擎。周/月/季度周期性复盘、个人避坑手册（高频错误+根因+避坑口诀+对应练习）、三维动态知识图谱、薄弱点自动推送、方法论提炼。当任务涉及学习复盘、错题总结、知识体系梳理、避坑手册、薄弱点分析时使用。
+description: Project Apex 复盘引擎。周/月/季度周期性复盘、个人避坑手册（高频错误+根因+避坑口诀+对应练习）、薄弱点自动推送（掌握度数据复用 apex-graph）、方法论提炼。当任务涉及学习复盘、错题总结、避坑手册、薄弱点分析时使用。
 ---
 
 # apex-review-engine
@@ -9,8 +9,7 @@ description: Project Apex 复盘引擎。周/月/季度周期性复盘、个人�
 
 - 生成周/月/季度学习复盘
 - 生成个人避坑手册（具体到「在 X 题型 N 次犯 Y 错」）
-- 三维知识图谱可视化掌握情况
-- 薄弱点分析并自动推送对应难度练习题
+- 薄弱点分析并自动推送对应难度练习题（掌握度口径与 apex-graph 一致）
 - 提炼本期解题方法论
 
 ## 核心 API
@@ -23,7 +22,6 @@ description: Project Apex 复盘引擎。周/月/季度周期性复盘、个人�
 | `generate_handbook(db, period, ...)` / `render_handbook_markdown` | 避坑手册 |
 | `push_for_weak_points(db, top=5)` | 薄弱点练习推送 |
 | `analyze_weak_points / recommend_path` | 薄弱点分析/学习路径 |
-| `build_mastery_graph / render_graph_html / render_graph_mermaid` | 三维知识图谱 |
 | `extract_period_methodology(db, period)` | 方法论提炼 |
 | `get_weekly_history / get_monthly_history` | 复盘历史 |
 | `submit_weekly_job / submit_monthly_job / submit_quarterly_job` | 异步执行 |

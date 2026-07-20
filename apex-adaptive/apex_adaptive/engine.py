@@ -15,7 +15,7 @@ from datetime import datetime
 from typing import Any
 
 from apex_db import Database
-from apex_db.crud._engine import count, update_fields
+from apex_db.crud._engine import update_fields
 
 from .cognitive_diagnosis import HODINAEngine
 
@@ -149,15 +149,6 @@ class AdaptiveEngine:
     def recommended_difficulty(self) -> float:
         return self.model.recommended_difficulty()
 
-    def get_skill_mastery(self, knowledge_point_id: int) -> float:
-        """某知识点当前掌握概率（DB 优先，无记录则 θ 冷启动先验）。"""
-        row = self._db.query_one(
-            "SELECT p_mastered FROM user_knowledge_states WHERE knowledge_point_id = ?",
-            (knowledge_point_id,))
-        if row:
-            return float(row["p_mastered"])
-        return self.model.prior_mastery()
-
     def get_mastered_kps(self, threshold: float = 0.85) -> list[int]:
         rows = self._db.query_all(
             "SELECT knowledge_point_id FROM user_knowledge_states WHERE p_mastered >= ?",
@@ -195,12 +186,6 @@ class AdaptiveEngine:
             self._db.execute(
                 "INSERT INTO user_question_states (question_id, state, marked_at) VALUES (?, ?, ?)",
                 (question_id, reason, now))
-
-    def mark_mastered(self, question_id: int) -> None:
-        self.skip_question(question_id, "mastered")
-
-    def get_skipped_count(self, difficulty_below: float = 0.5) -> int:
-        return count(self._db, "user_question_states", "state = 'skipped_too_easy'")
 
     # ── 推荐 ──────────────────────────────────────────────────────
     def get_recommendation(self) -> dict[str, Any]:

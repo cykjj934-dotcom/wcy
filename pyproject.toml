@@ -81,3 +81,8 @@ addopts = "-q --import-mode=importlib"
 [tool.ruff]
 line-length = 100
 target-version = "py312"
+
+[tool.ruff.lint]
+# 死代码防线：未用导入 / 重复定义 / 未用局部变量。
+# 其余规则（f-string 风格、import 排序等）暂不启用，避免存量噪音。
+select = ["F401", "F811", "F841"]
