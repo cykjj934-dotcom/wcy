@@ -231,7 +231,7 @@ async function adminResetPassword(username) {
 
 async function adminToggleActive(username, newActive) {
   const action = newActive ? '启用' : '停用';
-  if (!confirm(`确定${action}账号「${username}」？`)) return;
+  if (!await confirmDialog(`确定${action}账号「${username}」？`)) return;
   try {
     const res = await api(`/admin/accounts/${encodeURIComponent(username)}`, {
       method: 'PATCH',

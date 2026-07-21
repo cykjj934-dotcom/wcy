@@ -26,11 +26,58 @@ _SUB_MAP = {"₀": "0", "₁": "1", "₂": "2", "₃": "3", "₄": "4", "₅": "
 _SUP_CLASS = "".join(_SUP_MAP)
 _SUB_CLASS = "".join(_SUB_MAP)
 # 命令后紧贴字母（\cdota_n → \cdot a_n）——常见 AI 漏空格 bug，会让 \cdota 变未定义命令。
-_CMD_GLUE_RE = re.compile(
-    r"(\\(?:cdots|cdot|times|div|pm|mp|leq|geq|neq|approx|cap|cup|subseteq|subset|"
-    r"supseteq|supset|in|notin|to|mapsto|Rightarrow|Leftrightarrow|ldots|dots|"
-    r"sqrt|sin|cos|tan|log|ln|lim|sum|prod|int))([a-zA-Z])"
-)
+#
+# ⚠️ 这里**不能**用「命令名交替 + 后跟字母」的朴素正则：Python 正则是
+# 先匹配优先而非最长优先，短命令会咬掉长命令的前缀，反而制造损坏——
+# 生产实测被这条规则毁掉的写法（全库 10 处）：
+#     \infty → \in fty      \int_0^1 → \in t_0^1
+#     \limits → \lim its    \top     → \to p
+# 正确判据是：**反斜杠后的整串字母如果本身就是合法命令，就不许拆**。
+# 只有当整串不是合法命令、而它的某个前缀是时，才判定为"粘连"并补空格，
+# 且前缀取**最长**的那个（\cdots 优先于 \cdot）。
+_TEX_COMMANDS: frozenset[str] = frozenset({
+    # 二元/关系/集合运算
+    "cdot", "cdots", "times", "div", "pm", "mp", "leq", "geq", "neq", "approx",
+    "cap", "cup", "subset", "subseteq", "supset", "supseteq", "in", "notin",
+    "equiv", "sim", "propto", "perp", "parallel", "angle", "triangle",
+    # 箭头
+    "to", "top", "bot", "mapsto", "rightarrow", "leftarrow", "leftrightarrow",
+    "Rightarrow", "Leftarrow", "Leftrightarrow",
+    # 省略号
+    "ldots", "dots", "cdots", "vdots", "ddots",
+    # 函数与算子
+    "sqrt", "sin", "cos", "tan", "cot", "sec", "csc", "arcsin", "arccos",
+    "arctan", "sinh", "cosh", "tanh", "log", "lg", "ln", "exp", "min", "max",
+    "lim", "limits", "liminf", "limsup", "sup", "inf", "sum", "prod", "int",
+    "iint", "iiint", "oint", "partial", "nabla", "infty",
+    # 常用结构/希腊字母（只列会与上面产生前缀关系的）
+    "frac", "dfrac", "tfrac", "binom", "left", "right", "text", "mathbb",
+    "alpha", "beta", "gamma", "delta", "epsilon", "varepsilon", "theta",
+    "lambda", "mu", "pi", "rho", "sigma", "tau", "phi", "varphi", "omega",
+    "Delta", "Gamma", "Lambda", "Sigma", "Phi", "Omega",
+})
+# 允许补空格的"粘连前缀"集合：仅限确实常被 AI 写粘的运算符/函数名。
+# 不含 left/right/frac 等——那些后面本就跟花括号，不会粘连字母。
+_GLUE_PREFIXES: frozenset[str] = frozenset({
+    "cdot", "cdots", "times", "div", "pm", "mp", "leq", "geq", "neq", "approx",
+    "cap", "cup", "subset", "subseteq", "supset", "supseteq", "in", "notin",
+    "to", "mapsto", "Rightarrow", "Leftrightarrow", "ldots", "dots",
+    "sqrt", "sin", "cos", "tan", "log", "ln", "lim", "sum", "prod", "int",
+})
+_TEX_RUN_RE = re.compile(r"\\([a-zA-Z]+)")
+
+
+def _split_glued_command(match: re.Match[str]) -> str:
+    """把 `\\cdota` 拆成 `\\cdot a`；整串本身是合法命令时原样返回。"""
+    run = match.group(1)
+    if run in _TEX_COMMANDS:
+        return match.group(0)          # \infty / \int / \limits / \top → 不动
+    # 取最长的合法粘连前缀（\cdots 优先于 \cdot）
+    for end in range(len(run) - 1, 0, -1):
+        head = run[:end]
+        if head in _GLUE_PREFIXES:
+            return f"\\{head} {run[end:]}"
+    return match.group(0)
 # 集合花括号里混进多余的 $（AI 常把 ${a_n/2$ⁿ} 或 ${a_n/2^{n}$ + 1} 写坏）：
 # 合并两段、去掉多余 $、转义集合括号 → $\{…\}$。仅匹配 ${…$…} 这种明确坏结构。
 _SET_SPLIT_RE = re.compile(r"\$\{([^$\n]*)\$([^$\n]*)\}")
@@ -56,7 +103,7 @@ def sanitize_latex_content(text: str) -> str:
     if not s:
         return s
     # 1) 命令后紧贴字母 → 补空格
-    s = _CMD_GLUE_RE.sub(r"\1 \2", s)
+    s = _TEX_RUN_RE.sub(_split_glued_command, s)
     # 2) 集合括号里混进多余 $：${a_n/2$ⁿ} 或 ${a_n/2^{n}$ + 1} → $\{a_n/2… + 1\}$
     s = _SET_SPLIT_RE.sub(lambda m: r"$\{" + m.group(1) + m.group(2) + r"\}$", s)
     # 3) 上标误落在公式外：$…2$ⁿ → $…2^{n}$

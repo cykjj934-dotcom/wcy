@@ -130,6 +130,93 @@ def _copy_achievement_defs(db: Database) -> None:
         _logger.warning("拷贝成就定义失败（不影响使用）：%s", exc)
 
 
+# 学生库的列级迁移：(表名, 列名, ALTER 语句, 可选回填语句)。
+# 全部幂等——列已存在就跳过，因此可以在每次打开库时无脑执行。
+_USER_COLUMN_MIGRATIONS: tuple[tuple[str, str, str, str | None], ...] = (
+    ("user_ability", "information",
+     "ALTER TABLE user_ability ADD COLUMN information REAL NOT NULL DEFAULT 1.0",
+     "UPDATE user_ability SET information = 1.0 + 0.18 * COALESCE(total_questions, 0)"),
+)
+
+
+# 内容表：这些表只能存在于主库。学生库里一旦出现同名本地表，就会**遮蔽**
+# ATTACH 过来的共享表（SQLite 未限定表名按 main → attached 顺序解析）。
+_CONTENT_TABLES_NEVER_LOCAL = ("questions", "solutions", "knowledge_points",
+                               "knowledge_tags", "tags", "question_knowledge",
+                               "question_figures", "links")
+
+
+def _drop_shadow_content_tables(db: Database) -> int:
+    """删除学生库里遮蔽共享内容表的本地空表。
+
+    ⚠️ 本项目最严重的一处生产事故的修复：存量学生库里都有本地的
+    questions / solutions / knowledge_points / tags 表（历史上某版本在学生库上
+    调过 Database.initialize()，它会建全套表）。后果是致命的——
+    attempts.question_id 的外键 `REFERENCES questions(id)` 会解析到**本地空表**，
+    于是学生每做一道题，写 attempts 都因外键失败而整事务回滚：
+    实测 10 个学生库里 8 个 attempts 为 0 行，做题记录、XP、掌握度、
+    FSRS 排程、错题本**全部静默失效**，而界面上毫无报错。
+
+    历史上还有人为了绕开这个外键错误，在学生库里**再建一张空 solutions 表**
+    让外键"有指向"——那是在给病加码，不是治病。正确做法是让本地不存在这些表，
+    外键自然解析到 ATTACH 过来的共享题库。
+
+    只删空表；有数据的表保留并告警，交由人工确认（避免误删学生数据）。
+    """
+    dropped = 0
+    for table in _CONTENT_TABLES_NEVER_LOCAL:
+        try:
+            exists = db.query_all(
+                "SELECT name FROM main.sqlite_master WHERE type='table' AND name=?",
+                (table,))
+            if not exists:
+                continue
+            rows = db.query_all(f"SELECT COUNT(*) AS c FROM main.{table}")
+            count = int(rows[0]["c"]) if rows else 0
+            if count:
+                _logger.warning(
+                    "学生库存在**有数据**的本地内容表 %s（%d 行），未自动删除，请人工确认",
+                    table, count)
+                continue
+            db.execute(f"DROP TABLE main.{table}")
+            dropped += 1
+            _logger.info("学生库删除遮蔽内容表：%s", table)
+        except Exception:  # noqa: BLE001
+            _logger.warning("删除遮蔽表 %s 失败", table, exc_info=True)
+    return dropped
+
+
+def _migrate_user_db(db: Database) -> None:
+    """把 schema 变更补到**存量**学生库上。
+
+    ⚠️ 这是一处严重历史缺陷的修复：此前 `_provision` 只在库文件不存在时执行，
+    存量学生库永远拿不到后续的 schema 变更。主库迁移给 user_ability 加了
+    information 列后，老学生库仍缺该列 → HO-DINA 的 `_save_model()` 每次
+    写入都抛 "no such column: information" → **掌握度从未落库**，
+    认知诊断对所有存量学生完全失效（实测 user_knowledge_states 恒为 0 行）。
+
+    只处理**学生表**：内容表绝不能在学生连接上 CREATE，那会遮蔽 ATTACH 过来的
+    共享表，学生将看不到题库。
+    """
+    try:
+        _provision(db)   # CREATE TABLE IF NOT EXISTS，幂等，补齐新增的学生表
+    except Exception:  # noqa: BLE001
+        _logger.warning("学生库补表失败", exc_info=True)
+    # 必须在 ATTACH 之前清掉遮蔽表，否则学生连一条作答都记不下来
+    _drop_shadow_content_tables(db)
+    for table, column, alter_sql, backfill in _USER_COLUMN_MIGRATIONS:
+        try:
+            cols = [r["name"] for r in db.query_all(f"PRAGMA table_info({table})")]
+            if not cols or column in cols:
+                continue
+            db.execute(alter_sql)
+            if backfill:
+                db.execute(backfill)
+            _logger.info("学生库迁移：%s 补列 %s", table, column)
+        except Exception:  # noqa: BLE001
+            _logger.warning("学生库迁移失败：%s.%s", table, column, exc_info=True)
+
+
 def get_user_db(user_id: int) -> Database:
     """获取学生的个人数据库（进程内连接池）。"""
     with _pool_lock:
@@ -138,9 +225,15 @@ def get_user_db(user_id: int) -> Database:
             return db
         path = _user_db_path(user_id)
         fresh = not path.exists()
-        db = Database(str(path))
+        # foreign_keys=False：学生库的外键指向另一个文件里的内容表，
+        # SQLite 无法跨文件强制；开着只会让每一次作答写入都失败（见
+        # _drop_shadow_content_tables 的说明）。跨库引用完整性由应用层保证。
+        db = Database(str(path), foreign_keys=False)
         if fresh:
             _provision(db)
+        else:
+            # 存量库也必须走迁移——只在 fresh 时建表是本项目的历史坑
+            _migrate_user_db(db)
         _attach_content(db)
         if fresh:
             _copy_achievement_defs(db)

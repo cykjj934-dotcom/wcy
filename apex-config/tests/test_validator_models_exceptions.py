@@ -83,7 +83,11 @@ def test_sensitive_fields_is_frozenset_and_existing() -> None:
     assert isinstance(SENSITIVE_FIELDS, frozenset)
     assert SENSITIVE_FIELDS == {
         "api_key", "vision_api_key", "deepseek_api_key", "gemini_api_key",
+        "qwen_api_key", "doubao_api_key",
+        "agnes_api_key",
     }
+    # 每个敏感字段都必须真实存在于 AppConfig（打错名字 = 该 Key 永不脱敏）
+    assert SENSITIVE_FIELDS <= set(AppConfig.model_fields)
     assert SENSITIVE_FIELDS.isdisjoint(HOT_UPDATABLE_FIELDS)
 
 

@@ -59,9 +59,11 @@ class _ThreadDB:
       - read_conn: 只读连接（mode=ro，完全隔离写操作）
     """
 
-    def __init__(self, db_path: Path, wal_mode: bool = True) -> None:
+    def __init__(self, db_path: Path, wal_mode: bool = True,
+                 foreign_keys: bool = True) -> None:
         self._db_path = db_path
         self._wal_mode = wal_mode
+        self._foreign_keys = foreign_keys
         self._write_lock = threading.RLock()
         self._write_conn: sqlite3.Connection | None = None
         self._read_conn: sqlite3.Connection | None = None
@@ -92,7 +94,16 @@ class _ThreadDB:
             ) from exc
 
         conn.row_factory = _dict_factory
-        conn.execute("PRAGMA foreign_keys = ON")
+        # 学生库必须关闭外键强制（foreign_keys=False）：其 attempts /
+        # user_knowledge_states 等表的外键指向 questions / knowledge_points 等
+        # **内容表**，而内容表在另一个数据库文件里（ATTACH 进来的主库）。
+        # SQLite 的外键**不能跨数据库文件**，这类约束根本无法被满足。
+        # 历史上为了让外键"有指向"而在学生库里建了空的 questions/solutions 表，
+        # 结果外键改为指向本地空表 → 学生每次作答写 attempts 都因外键失败整事务
+        # 回滚，做题记录/XP/掌握度/FSRS/错题本全线静默失效（实测 8/10 学生
+        # attempts 为 0 行）。正解是本地不建内容表 + 学生连接关闭外键强制。
+        conn.execute(
+            "PRAGMA foreign_keys = ON" if self._foreign_keys else "PRAGMA foreign_keys = OFF")
         conn.execute("PRAGMA busy_timeout = 5000")
         conn.execute("PRAGMA journal_size_limit = 10000000")
 
@@ -126,16 +137,17 @@ class _ThreadDB:
         self._read_conn = None
 
 
-def _get_thread_db(db_path: Path, wal_mode: bool) -> _ThreadDB:
+def _get_thread_db(db_path: Path, wal_mode: bool,
+                   foreign_keys: bool = True) -> _ThreadDB:
     """获取全局缓存的 _ThreadDB 实例。
 
     v5.9 修复：单进程模式下使用全局缓存（避免 TestClient 跨线程找不到连接池）。
     生产环境也是单 uvicorn worker（SQLite 限制），所以全局缓存是安全的。
     """
-    cache_key = (str(db_path), wal_mode)
+    cache_key = (str(db_path), wal_mode, foreign_keys)
     with _global_lock:
         if cache_key not in _global_cache:
-            _global_cache[cache_key] = _ThreadDB(db_path, wal_mode)
+            _global_cache[cache_key] = _ThreadDB(db_path, wal_mode, foreign_keys)
         return _global_cache[cache_key]
 
 
@@ -464,17 +476,20 @@ class Database:
         *,
         wal_mode: bool = True,
         auto_vacuum: bool = True,
+        foreign_keys: bool = True,
     ) -> None:
         self.db_path = (
             ":memory:" if db_path == ":memory:" else Path(db_path or _default_db_path())
         )
         self._wal_mode = wal_mode
         self._auto_vacuum = auto_vacuum
+        self._foreign_keys = foreign_keys
         self._thread_db: _ThreadDB | None = None
 
     def _ensure_thread_db(self) -> _ThreadDB:
         if self._thread_db is None:
-            self._thread_db = _get_thread_db(self.db_path, self._wal_mode)
+            self._thread_db = _get_thread_db(self.db_path, self._wal_mode,
+                                             self._foreign_keys)
         return self._thread_db
 
     # ---- 事务 ----

@@ -50,6 +50,20 @@ def _is_duplicate(db: Database, content: str, existing_norms: set[str]) -> bool:
     return False
 
 
+def _link_to_named_knowledge(db: Database, qid: int, sub_category: str) -> None:
+    """sub_category 精确命中 knowledge_tags.name 时直接建立 Q 矩阵关联。
+
+    仅在批量扩充按知识点名逐一调用时才会精确命中（这是本函数存在的前提），
+    未命中不是错误——普通"模块级"AI 出题的 sub_category 未必是规范知识点名，
+    静默跳过即可，交由 kp_tagger 的常规标注管线兜底。
+    """
+    row = db.query_one("SELECT id FROM knowledge_tags WHERE name = ?", (sub_category,))
+    if not row:
+        return
+    from apex_db.crud import knowledge as knowledge_crud
+    safe_call(lambda: knowledge_crud.link_question(db, qid, int(row["id"])), None)
+
+
 def _existing_norms(db: Database, category: str, sub_category: str | None) -> tuple[set[str], list[str]]:
     """返回（规范化题干集合，最近题干原文列表）——前者查重，后者进 prompt 让模型避开。"""
     like = f"%{(sub_category or category or '').strip()}%"
@@ -63,19 +77,28 @@ def _existing_norms(db: Database, category: str, sub_category: str | None) -> tu
 
 
 def _build_prompt(category: str, sub_category: str | None, count: int,
-                  recent: list[str], snippets: list[str]) -> str:
+                  recent: list[str], snippets: list[str],
+                  type_mix: str | None = None) -> str:
     target = f"{category}" + (f" · {sub_category}" if sub_category else "")
     avoid = "\n".join(f"- {t}" for t in recent) or "（暂无）"
     ref = ("\n【联网参考素材（仅供命题思路，不得照抄）】\n" + "\n".join(f"- {s}" for s in snippets)) if snippets else ""
+    # 默认题型混搭：单选+填空为主，小概率给多选/解答——与新高考卷面结构
+    # （8单选+3多选+3填空+5解答）呼应；批量扩充时按需外部指定 type_mix
+    # 强制单一题型（如题库某类型严重不足需要定向补）。
+    mix = type_mix or (
+        "题型混搭：至少 1 道单选题（4 个选项），其余为填空题；"
+        "如果知识点适合，可以出 1 道多选题（4 个选项，2-3 个正确）"
+        "或 1 道解答题（分步计算/证明，需完整解题过程）。")
     return f"""你是高考数学命题专家。请为知识点「{target}」原创 {count} 道高中数学题。
 
 【硬性要求】
 1. 严格切合「{target}」这个知识点，难度中等（高考真题风格）。
-2. 题型混搭：至少 1 道单选题（4 个选项），其余为填空题。
+2. {mix}
 3. 填空题答案必须是纯数学表达式或数值（如 "3"、"$\\dfrac{{1}}{{2}}$"、"$[1,+\\infty)$"），不要文字解释。
-4. 单选题答案只写选项字母（如 "B"）。
-5. 所有数学式用 $...$ 包裹的 LaTeX。
-6. 不得与下列已有题目重复或高度相似：
+4. 单选/多选题答案只写选项字母（如 "B"、多选写 "ACD"）。
+5. 解答题（question_type="solution"）的 answer 字段写最终结论（简明），完整解题过程放进 "solution" 字段。
+6. 所有数学式用 $...$ 包裹的 LaTeX。
+7. 不得与下列已有题目重复或高度相似：
 {avoid}{ref}
 
 【输出格式】只输出 JSON 数组，不要任何其他文字：
@@ -84,7 +107,9 @@ def _build_prompt(category: str, sub_category: str | None, count: int,
     "options": [{{"key": "A", "text": "..."}}, {{"key": "B", "text": "..."}}, {{"key": "C", "text": "..."}}, {{"key": "D", "text": "..."}}],
     "sub_category": "{sub_category or ''}", "difficulty": 0.5}},
   {{"content": "题干", "answer": "$\\\\sqrt{{2}}$", "question_type": "fill",
-    "sub_category": "{sub_category or ''}", "difficulty": 0.5}}
+    "sub_category": "{sub_category or ''}", "difficulty": 0.5}},
+  {{"content": "题干", "answer": "最终结论", "question_type": "solution", "solution": "完整解题过程",
+    "sub_category": "{sub_category or ''}", "difficulty": 0.6}}
 ]"""
 
 
@@ -159,6 +184,10 @@ def _validate_item(item: dict[str, Any]) -> dict[str, Any] | None:
         if qtype == "single_choice" and len(letters) != 1:
             return None
         answer = "".join(sorted(letters))
+    # 解答题：最终结论超长基本是模型把整个解题过程塞进了 answer 字段
+    # （常见毛刺，混淆了"结论"与"过程"两个字段的边界）
+    if qtype == "solution" and len(answer) > 400:
+        return None
     try:
         difficulty = min(0.9, max(0.2, float(item.get("difficulty") or 0.5)))
     except (TypeError, ValueError):
@@ -167,6 +196,7 @@ def _validate_item(item: dict[str, Any]) -> dict[str, Any] | None:
         "content": content, "answer": answer, "question_type": qtype,
         "options": options, "difficulty": difficulty,
         "sub_category": str(item.get("sub_category") or "").strip(),
+        "solution": sanitize_latex_content(str(item.get("solution") or "").strip()),
     }
 
 
@@ -262,7 +292,8 @@ def verify_generated_items(router: Any, items: list[dict[str, Any]]) -> list[dic
 
 def generate_for_topic(
     main_db: Database, *, category: str, sub_category: str | None = None,
-    count: int = 3, use_web: bool = True,
+    count: int = 3, use_web: bool = True, type_mix: str | None = None,
+    skip_cooldown: bool = False,
 ) -> dict[str, Any]:
     """为指定模块现场出题并入库。返回 {ok, created, ids, reason?}。
 
@@ -276,7 +307,9 @@ def generate_for_topic(
     key = (category, sub_category or "")
     now = time.time()
     with _run_lock:
-        if now - _last_run.get(key, 0) < _COOLDOWN_SECONDS:
+        # skip_cooldown：批量扩充脚本按知识点逐个顺序调用，天然不会撞车
+        # （与前端并发重试风暴是两回事），冷却期只保护前端触发路径
+        if not skip_cooldown and now - _last_run.get(key, 0) < _COOLDOWN_SECONDS:
             return {"ok": False, "created": 0, "ids": [],
                     "reason": f"该模块 {_COOLDOWN_SECONDS} 秒内已生成过，稍后再试"}
         _last_run[key] = now
@@ -290,7 +323,7 @@ def generate_for_topic(
             f"高考数学 {category} {sub_category or ''} 典型例题", limit=3)
 
     prompt = _build_prompt(category or (sub_category or ""), sub_category,
-                           max(1, min(5, count)), recent, snippets)
+                           max(1, min(5, count)), recent, snippets, type_mix)
 
     try:
         from .cockpit import get_airouter
@@ -338,6 +371,18 @@ def generate_for_topic(
         ))
         from .courses import auto_generate_question_figure
         auto_generate_question_figure(main_db, qid, it["content"])
+        # 解答题的完整解题过程写入 solutions 表——此前 answer 字段只存最终
+        # 结论，解题过程若不落地，学生做完解答题就没有参考解法可看
+        if it["question_type"] == "solution" and it.get("solution"):
+            from apex_db.crud import solutions as solutions_crud
+            from apex_db.models import Solution
+            safe_call(lambda q=qid, s=it["solution"]: solutions_crud.create(
+                main_db, Solution(question_id=q, method_name="AI 生成解答",
+                                  content=s, is_optimal=True)), None)
+        # 绑定知识点：AI 出的题若不建立 Q 矩阵关联，又会掉回"87% 题无知识点"
+        # 的坑（这正是本轮修复的认知诊断数据地基问题）——目标知识点已知时直接建
+        if sub_category:
+            _link_to_named_knowledge(main_db, qid, sub_category)
         norms.add(_norm_content(it["content"]))
         ids.append(qid)
 

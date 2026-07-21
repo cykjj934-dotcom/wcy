@@ -6,38 +6,16 @@ from apex_db import Database
 from apex_db.crud import knowledge as knowledge_crud
 from apex_db.models import KnowledgeTag
 from apex_graph import (
-    GraphFilter,
     NodeKind,
-    build_combined_graph,
     build_knowledge_graph,
-    build_question_graph,
     category_color,
     knowledge_mastery,
     mastery_color,
     question_mastery,
 )
 
-
-def test_build_question_graph(graph_db: Database) -> None:
-    g = build_question_graph(graph_db)
-    assert g.node_count == 4  # 4 道题
-    assert g.edge_count == 3  # 3 条链接
-    assert all(n.kind is NodeKind.QUESTION for n in g.nodes)
-
-
-def test_question_node_attributes(graph_db: Database) -> None:
-    g = build_question_graph(graph_db)
-    ids = graph_db._ids  # type: ignore[attr-defined]
-    q1 = g.get_node(f"q{ids['q1']}")
-    assert q1.color == category_color("导数")
-    assert q1.mastery == 1.0  # 2/2 正确
-    assert q1.size > 10  # 质量分加成
-
-
-def test_question_graph_filter_by_category(graph_db: Database) -> None:
-    g = build_question_graph(graph_db, GraphFilter(category="三角函数"))
-    assert g.node_count == 1
-    assert g.edge_count == 0  # 三角题孤立
+# v8.2：题目图/混合图构建器已删（唯二消费方——力导向图端点与图论洞察——
+# 随图谱页重构移除），本文件只回归知识点图与掌握度语义。
 
 
 def test_build_knowledge_graph(graph_db: Database) -> None:
@@ -51,27 +29,6 @@ def test_build_knowledge_graph(graph_db: Database) -> None:
 def test_knowledge_graph_filter(graph_db: Database) -> None:
     g = build_knowledge_graph(graph_db, category="三角函数")
     assert g.node_count == 1
-
-
-def test_build_combined_graph(graph_db: Database) -> None:
-    g = build_combined_graph(graph_db)
-    assert g.node_count == 7  # 4 题 + 3 知识点
-    kinds = {n.kind for n in g.nodes}
-    assert NodeKind.QUESTION in kinds and NodeKind.KNOWLEDGE in kinds
-    # 有 question->knowledge 的 covers 边
-    assert any(e.edge_type == "covers" for e in g.edges)
-
-
-def test_build_combined_graph_filters_knowledge_too(graph_db: Database) -> None:
-    """分类筛选同时作用于题目与知识点：三角分类只留 q4 + 三角知识点。"""
-    g = build_combined_graph(graph_db, GraphFilter(category="三角函数"))
-    assert g.node_count == 2  # q4 + k_t
-    kinds = {n.kind for n in g.nodes}
-    assert kinds == {NodeKind.QUESTION, NodeKind.KNOWLEDGE}
-    assert all(
-        (n.kind is NodeKind.KNOWLEDGE and n.category == "三角函数") or n.kind is NodeKind.QUESTION
-        for n in g.nodes
-    )
 
 
 def test_question_mastery(graph_db: Database) -> None:
@@ -97,8 +54,8 @@ def _set_retrievability(db: Database, question_id: int, retrievability: float) -
 
 
 def test_mastery_semantics_with_fsrs(graph_db: Database) -> None:
-    """批量重构后的掌握度语义回归：FSRS 可提取性优先（含 clamp），
-    无则回退正确率，知识点=关联题平均，批量图构建与单点函数结果一致。"""
+    """掌握度语义回归：FSRS 可提取性优先（含 clamp），无则回退正确率，
+    知识点=关联题平均，批量知识点图与单点函数结果一致。"""
     ids = graph_db._ids  # type: ignore[attr-defined]
     # q2 无作答：写入 FSRS retrievability=0.45 → 走 FSRS 路径
     _set_retrievability(graph_db, ids["q2"], 0.45)
@@ -122,9 +79,7 @@ def test_mastery_semantics_with_fsrs(graph_db: Database) -> None:
     assert knowledge_mastery(graph_db, orphan) == 0.0
 
     # 批量图构建结果与单点函数一致
-    q_graph = build_question_graph(graph_db)
-    assert q_graph.get_node(f"q{ids['q2']}").mastery == 0.45
-    assert q_graph.get_node(f"q{ids['q4']}").mastery == 1.0
+    # 单点函数与批量知识点图一致（题目图构建器已删，单点断言在上方）
     k_graph = build_knowledge_graph(graph_db)
     assert k_graph.get_node(f"k{ids['k_d']}").mastery == 0.725
     assert k_graph.get_node(f"k{ids['k_m']}").mastery == 0.225

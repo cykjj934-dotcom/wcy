@@ -351,7 +351,7 @@ async function loadPerformancePanel(el) {
         <div>
           <div class="card" style="padding:1.25rem;margin-bottom:1.5rem">
             <div style="font-size:.85rem;font-weight:600;margin-bottom:1rem">知识点掌握度（按掌握度排序）</div>
-            <div class="space-y-1.5">
+            <div class="space-y-2">
               ${km.slice(0, 10).map(r => {
                 const pct = parseFloat(r.avg_mastery || 0) * 100;
                 const color = pct >= 60 ? 'var(--emerald)' : pct >= 40 ? 'var(--amber)' : 'var(--rose)';

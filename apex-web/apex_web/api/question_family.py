@@ -10,6 +10,7 @@ from __future__ import annotations
 import threading
 import time
 from typing import Any
+from apex_db import Database
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 from .auth import require_admin
@@ -102,7 +103,7 @@ def create_question(req: QuestionUpsertRequest) -> dict[str, Any]:
     return {"ok": True, "id": qid}
 
 
-@router.patch("/{qid}")
+@router.patch("/{qid:int}")
 def update_question(qid: int, req: QuestionUpsertRequest) -> dict[str, Any]:
     """编辑题目（管理员）：题干/答案/分类/难度/题型/选项。"""
     admin = require_admin()
@@ -171,9 +172,19 @@ def purge_duplicates(req: PurgeDuplicatesRequest) -> dict[str, Any]:
     return {"ok": True, "deleted": allowed, "refused": refused}
 
 
-@router.delete("/{qid}")
+@router.delete("/{qid:int}")
 def delete_question(qid: int) -> dict[str, Any]:
-    """删除题目（管理员）。子题一并删除；试卷引用一并摘除。"""
+    """删除题目（管理员）。子题一并删除；试卷引用一并摘除。
+
+    路径类型约束 `{qid:int}`（非纯 `{qid}`）是硬性要求：本路由注册在文件早段，
+    若不限定类型，后面所有具名 DELETE 路由（/regenerate-figures、
+    /tag-knowledge、/generate-answers、/expand-questions……）都会被这里的
+    通配段先抢先匹配（Starlette 按注册顺序 + 路径样式匹配，方法相同时不看
+    类型），"expand-questions" 当 qid 转 int 失败 → 422，而不是路由到真正的
+    处理函数。**实测确认过**：重生成配图/知识点标注/AI补答案的"停止"按钮
+    在修复前全部这样悄悄失效——用户点了以为任务在停，其实请求从未到达
+    对应的取消逻辑。类型约束让路由匹配阶段直接跳过此路由，与后面路由的
+    注册顺序无关，是比"记得写在前面"更根本的修法。"""
     admin = require_admin()
     db = get_main_db()
     row = db.query_one("SELECT id, content FROM questions WHERE id=?", (qid,))
@@ -334,15 +345,19 @@ def import_commit(req: ImportCommitRequest) -> dict[str, Any]:
         raise HTTPException(422, "没有可入库的题目")
     result = commit_import(get_main_db(), req.items, paper=req.paper)
     pending = result.get("answers_pending_ids") or []
+    ai_ok = False
+    try:
+        from ..core.cockpit import get_airouter
+        ai_ok = get_airouter().decide(3, task_type="generate").usable
+    except Exception:  # noqa: BLE001
+        ai_ok = False
     if pending:
-        try:
-            from ..core.cockpit import get_airouter
-            if get_airouter().decide(3, task_type="generate").usable:
-                result["answer_job_started"] = _start_answer_backfill(list(pending))
-            else:
-                result["answer_job_started"] = False
-        except Exception:  # noqa: BLE001
-            result["answer_job_started"] = False
+        result["answer_job_started"] = _start_answer_backfill(list(pending)) if ai_ok else False
+    # 新题入库即自动标注知识点——不标注的题在认知诊断里等于不存在，
+    # 靠人工记得点按钮不现实，必须挂在入库这个必经路径上。
+    created = result.get("question_ids") or []
+    if created and ai_ok:
+        result["kp_job_started"] = _start_kp_tagging(list(created))
     return result
 
 
@@ -568,6 +583,216 @@ def _start_answer_backfill(qids: list[int] | None = None) -> bool:
     threading.Thread(target=_run_answer_backfill, args=(qids,),
                      name="apex-answer-backfill", daemon=True).start()
     return True
+
+
+# ── 知识点自动标注（认知诊断的数据地基）────────────────────────────
+# 实测 353 题里 308 题无知识点关联 → 87% 的作答产生不了掌握度更新，
+# HO-DINA 诊断没有输入。本任务把 Q 矩阵补齐，并顺带统一混乱的分类命名。
+_kp_job: dict[str, Any] = {"running": False, "total": 0, "done": 0,
+                           "success": 0, "conflict": 0, "started_at": 0.0,
+                           "cancelled": False}
+_kp_job_lock = threading.Lock()
+_kp_cancel = threading.Event()
+
+
+def _run_kp_tagging(qids: list[int] | None) -> None:
+    from apex_logger import get_logger
+
+    from ..core import kp_tagger
+    log = get_logger("apex.kp_tagger")
+    db = get_main_db()
+    kps, cats = kp_tagger.load_taxonomy(db)
+    items = kp_tagger.untagged_questions(db)
+    if qids:
+        want = {int(q) for q in qids}
+        items = [it for it in items if it["id"] in want]
+    with _kp_job_lock:
+        _kp_job.update(total=len(items), done=0, success=0, conflict=0,
+                       started_at=time.time(), cancelled=False)
+        _kp_cancel.clear()
+    log.info("知识点标注启动：待标注 %d 题，知识点树 %d 个", len(items), len(kps))
+    for it in items:
+        if _kp_cancel.is_set():
+            with _kp_job_lock:
+                _kp_job["cancelled"] = True
+                _kp_job["running"] = False
+            return
+        try:
+            tagging = kp_tagger.tag_question(it["content"], it["answer"], kps, cats)
+            ok = bool(tagging) and kp_tagger.apply_tagging(db, it["id"], tagging)
+            conflict = bool(tagging) and tagging.get("verified") == "conflict"
+        except Exception as exc:  # noqa: BLE001
+            log.warning("题 %d 标注失败：%s", it["id"], exc)
+            ok, conflict = False, False
+        with _kp_job_lock:
+            _kp_job["done"] += 1
+            _kp_job["success"] += int(ok)
+            _kp_job["conflict"] += int(conflict)
+    with _kp_job_lock:
+        _kp_job["running"] = False
+    log.info("知识点标注完成：成功 %d/%d（冲突待确认 %d）",
+             _kp_job["success"], _kp_job["total"], _kp_job["conflict"])
+
+
+def _start_kp_tagging(qids: list[int] | None = None) -> bool:
+    with _kp_job_lock:
+        if _kp_job["running"]:
+            return False
+        _kp_job["running"] = True
+    threading.Thread(target=_run_kp_tagging, args=(qids,),
+                     name="apex-kp-tagging", daemon=True).start()
+    return True
+
+
+class TagKnowledgeRequest(BaseModel):
+    qids: list[int] = Field(default_factory=list)   # 空 = 全部未标注题
+
+
+@router.post("/tag-knowledge")
+def tag_knowledge(req: TagKnowledgeRequest | None = None) -> dict[str, Any]:
+    """给未标注知识点的题目自动打标签（管理员）。后台执行。"""
+    require_admin()
+    if not _start_kp_tagging((req.qids if req else None) or None):
+        raise HTTPException(409, "已有知识点标注任务在运行，请等待完成")
+    return {"ok": True, "message": "知识点标注已在后台启动"}
+
+
+@router.delete("/tag-knowledge")
+def cancel_tag_knowledge() -> dict[str, Any]:
+    require_admin()
+    with _kp_job_lock:
+        if not _kp_job["running"]:
+            raise HTTPException(404, "没有正在运行的标注任务")
+        _kp_cancel.set()
+    return {"ok": True, "message": "标注任务取消指令已发送"}
+
+
+@router.get("/tag-knowledge/status")
+def tag_knowledge_status() -> dict[str, Any]:
+    """标注进度 + 当前未标注题总数（管理员）。"""
+    require_admin()
+    from ..core.kp_tagger import untagged_count
+    with _kp_job_lock:
+        out = dict(_kp_job)
+    out["untagged"] = untagged_count(get_main_db())
+    return out
+
+
+# ── 批量扩充选择/填空/解答题（题库覆盖度）───────────────────────────
+# 实测 105 个规范知识点里 35 个零题、33 个≤2题，选择题全库仅 14 道——
+# 模考新高考结构（8单选+3多选）填不满。复用已投产的 ai_generate（含独立
+# 复解自洽校验，答案对不上就整批丢弃），对题量不足的知识点批量补题。
+_expand_job: dict[str, Any] = {"running": False, "total": 0, "done": 0,
+                               "created_total": 0, "failed": 0,
+                               "started_at": 0.0, "current": None,
+                               "cancelled": False}
+_expand_job_lock = threading.Lock()
+_expand_cancel = threading.Event()
+_EXPAND_MIN_PER_TARGET = 4
+_EXPAND_COUNT_PER_CALL = 3
+
+
+def _expand_targets(db: Database, min_per_target: int) -> list[dict[str, Any]]:
+    """题量不足的知识点，最缺的先补；排除伞节点（name==category 的顶层占位）。"""
+    rows = db.query_all(
+        "SELECT kt.id, kt.name, kt.category, COUNT(DISTINCT qk.question_id) c "
+        "FROM knowledge_tags kt "
+        "LEFT JOIN question_knowledge qk ON qk.knowledge_id = kt.id "
+        "WHERE kt.name != kt.category "
+        "GROUP BY kt.id HAVING c < ? ORDER BY c ASC, kt.id ASC",
+        (min_per_target,))
+    return [{"id": int(r["id"]), "name": r["name"], "category": r["category"],
+             "current": int(r["c"])} for r in rows]
+
+
+def _run_expand(min_per_target: int) -> None:
+    from apex_logger import get_logger
+
+    from ..core import ai_generate
+    log = get_logger("apex.bulk_expand")
+    db = get_main_db()
+    todo = _expand_targets(db, min_per_target)
+    with _expand_job_lock:
+        _expand_job.update(total=len(todo), done=0, created_total=0, failed=0,
+                           started_at=time.time(), current=None, cancelled=False)
+        _expand_cancel.clear()
+    log.info("批量扩充启动：%d 个知识点题量不足 %d", len(todo), min_per_target)
+    for t in todo:
+        if _expand_cancel.is_set():
+            with _expand_job_lock:
+                _expand_job["cancelled"] = True
+                _expand_job["running"] = False
+            log.info("批量扩充被取消，已处理 %d/%d", _expand_job["done"], _expand_job["total"])
+            return
+        with _expand_job_lock:
+            _expand_job["current"] = f"{t['category']}·{t['name']}"
+        need = min_per_target - t["current"]
+        try:
+            result = ai_generate.generate_for_topic(
+                db, category=t["category"], sub_category=t["name"],
+                count=min(_EXPAND_COUNT_PER_CALL, max(1, need)),
+                use_web=False, skip_cooldown=True,
+            )
+        except Exception as exc:  # noqa: BLE001
+            log.warning("知识点「%s」批量出题失败：%s", t["name"], exc)
+            result = {"ok": False, "created": 0}
+        with _expand_job_lock:
+            _expand_job["done"] += 1
+            _expand_job["created_total"] += result.get("created", 0)
+            _expand_job["failed"] += int(not result.get("ok"))
+    with _expand_job_lock:
+        _expand_job["running"] = False
+        _expand_job["current"] = None
+    log.info("批量扩充完成：处理 %d 个知识点，新增 %d 题，失败/跳过 %d",
+             _expand_job["done"], _expand_job["created_total"], _expand_job["failed"])
+
+
+def _start_expand(min_per_target: int = _EXPAND_MIN_PER_TARGET) -> bool:
+    with _expand_job_lock:
+        if _expand_job["running"]:
+            return False
+        _expand_job["running"] = True
+    threading.Thread(target=_run_expand, args=(min_per_target,),
+                     name="apex-bulk-expand", daemon=True).start()
+    return True
+
+
+class ExpandQuestionsRequest(BaseModel):
+    min_per_target: int = Field(default=_EXPAND_MIN_PER_TARGET, ge=1, le=20)
+
+
+@router.post("/expand-questions")
+def expand_questions(req: ExpandQuestionsRequest | None = None) -> dict[str, Any]:
+    """批量扩充选择/填空/解答题，覆盖题量不足的知识点（管理员）。后台执行。
+
+    单次调用真实耗时 10~130+ 秒（免费层 API 排队，波动大），全量跑完可能
+    要一两个小时——这是诚实的性能提示，不是"应该很快"的乐观估计。
+    """
+    require_admin()
+    min_per_target = (req.min_per_target if req else None) or _EXPAND_MIN_PER_TARGET
+    if not _start_expand(min_per_target):
+        raise HTTPException(409, "已有批量出题任务在运行，请等待完成")
+    return {"ok": True, "message": "批量出题已在后台启动（预计耗时较长，可随时查看进度）"}
+
+
+@router.delete("/expand-questions")
+def cancel_expand_questions() -> dict[str, Any]:
+    require_admin()
+    with _expand_job_lock:
+        if not _expand_job["running"]:
+            raise HTTPException(404, "没有正在运行的批量出题任务")
+        _expand_cancel.set()
+    return {"ok": True, "message": "批量出题任务取消指令已发送（当前题目做完后停止）"}
+
+
+@router.get("/expand-questions/status")
+def expand_questions_status() -> dict[str, Any]:
+    """批量出题进度 + 当前题量不足的知识点数（管理员）。"""
+    require_admin()
+    with _expand_job_lock:
+        out = dict(_expand_job)
+    out["pending_targets"] = len(_expand_targets(get_main_db(), _EXPAND_MIN_PER_TARGET))
+    return out
 
 
 class GenerateAnswersRequest(BaseModel):

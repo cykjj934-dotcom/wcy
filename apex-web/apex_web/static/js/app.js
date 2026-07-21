@@ -226,7 +226,7 @@ function _csrfToken() {
 async function api(path, opts = {}) {
   const controller = new AbortController();
   // AI 相关端点生成耗时长，给更宽的超时；普通接口 30s
-  const isAiPath = /\/cockpit|\/enrichment|\/step-by-step|\/practice\/generate|\/practice\/grade-solution|\/import\/parse|\/import\/commit|\/generate-figure/.test(path);
+  const isAiPath = /\/cockpit|\/enrichment|\/step-by-step|\/practice\/generate|\/practice\/grade-solution|\/import\/parse|\/import\/commit|\/generate-figure|\/generate-homework/.test(path);
   const timeoutId = setTimeout(() => controller.abort(), isAiPath ? 180000 : 30000);
   const headers = { 'Content-Type': 'application/json', ...opts.headers };
   const method = (opts.method || 'GET').toUpperCase();
@@ -283,6 +283,14 @@ function clipMath(s, n) {
   return clipped;
 }
 
+// 跨页面共享常量：courses.js/qbank.js/mistakes.js 三个页面模块都用它做
+// 分类下拉选项。**必须放在每页都加载的 app.js，不能放进某个具体页面模块**——
+// 此前定义在 family_tree.js 里，该文件被当作死代码删除时，这个常量的唯一
+// 定义处被一并删掉，题库管理页因 ReferenceError 直接渲染成空白（且没有任何
+// 报错提示，只是 render 函数体在 innerHTML 赋值之前就抛出中断）。
+const COURSE_CATEGORIES = ['函数与导数', '三角函数', '数列', '不等式', '平面向量',
+  '复数', '立体几何', '平面解析几何', '概率统计', '集合与常用逻辑用语', '综合'];
+
 // ═══════════════════════════════════════════════════════════════
 // Navigation
 // ═══════════════════════════════════════════════════════════════
@@ -291,7 +299,7 @@ const PAGES = {
   mistakes: '错题本', review: '复习', graph: '知识图谱',
   report: '学习报告', settings: '设置',
   speed_drill: '速练三模块', mock_exam: '考试中心',
-  qbank: '题库管理', family_tree: '母题系统',
+  qbank: '题库管理',
   admin_dashboard: '班级学情',
   teacher_workspace: '教师工作台',
 };
@@ -459,8 +467,8 @@ async function submitAuth(mode) {
 }
 
 async function doLogout() {
-  if (!confirm('退出登录？')) return;
-  try { await safeApi('/auth/logout', { method: 'POST' }); } catch (e) {}
+  if (!await confirmDialog('退出登录？')) return;
+  try { await safeApi('/auth/logout', { method: 'POST' }); } catch (e) { showToast('退出请求失败，已本地清除登录状态', 'error'); }
   S.user = null;
   showLoginScreen();
 }
@@ -501,7 +509,7 @@ function startApp() {
   try {
     const me = await fetch(API + '/auth/me').then(r => r.ok ? r.json() : null);
     if (me && me.ok) { S.user = me.user; startApp(); return; }
-  } catch (e) {}
+  } catch (e) { console.warn('自动登录检查失败，需手动登录'); }
   showLoginScreen();
 })();
 
@@ -581,6 +589,46 @@ function promptDialog({ title, fields, confirmText = '确定', hint = '' }) {
     };
     const first = overlay.querySelector('input');
     if (first) first.focus();
+  });
+}
+
+// 自定义确认弹窗，替代原生 confirm()。
+//
+// 为什么必须换掉：实测发现原生 confirm() 在部分环境下会被浏览器静默拦截
+// 并直接返回 false（例如同一页面短时间内触发过多次原生对话框后，Chrome
+// 系"阻止此网页显示更多此类对话框"策略会自动拒绝后续调用；某些内嵌
+// webview/自动化环境同样会静默拒绝）——按钮点击后 confirm() 直接返回
+// false，`if (!confirm(...)) return;` 让函数体在第一行就退出，界面表现为
+// "点了完全没反应"，且没有任何报错或提示，用户会以为整个功能坏了。这正是
+// 题库管理页「AI 批量出题」「AI 补答案」「查重清理」「重生成配图」等一票
+// 危险操作按钮实测点击无效的根因。自定义弹窗用普通 DOM + Promise 实现，
+// 不会被浏览器的对话框策略拦截。
+//
+// 调用方式与原生 confirm 对齐（返回 Promise<boolean>），但调用处需要加
+// await：`if (!await confirmDialog('...')) return;`
+function confirmDialog(message, { title = '请确认', danger = false } = {}) {
+  return new Promise(resolve => {
+    const old = $('cf-overlay');
+    if (old) old.remove();
+    const overlay = document.createElement('div');
+    overlay.id = 'cf-overlay';
+    overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:300;display:flex;align-items:center;justify-content:center;padding:1rem';
+    overlay.innerHTML = `<div class="card modal-enter" style="width:100%;max-width:420px;padding:1.25rem">
+      <h3 style="font-size:.95rem;font-weight:700;margin-bottom:.75rem">${esc(title)}</h3>
+      <p style="font-size:.8rem;color:var(--text-dim);line-height:1.65;white-space:pre-line">${esc(message)}</p>
+      <div style="display:flex;gap:.5rem;justify-content:flex-end;margin-top:1.25rem">
+        <button type="button" id="cf-cancel" class="btn btn-ghost btn-sm">取消</button>
+        <button type="button" id="cf-ok" class="btn ${danger ? 'btn-danger' : 'btn-primary'} btn-sm">确定</button>
+      </div>
+    </div>`;
+    document.body.appendChild(overlay);
+    const done = (val) => { overlay.remove(); document.removeEventListener('keydown', onEsc); resolve(val); };
+    const onEsc = (e) => { if (e.key === 'Escape') done(false); };
+    document.addEventListener('keydown', onEsc);
+    overlay.addEventListener('mousedown', e => { if (e.target === overlay) done(false); });
+    $('cf-cancel').onclick = () => done(false);
+    $('cf-ok').onclick = () => done(true);
+    $('cf-ok').focus();
   });
 }
 

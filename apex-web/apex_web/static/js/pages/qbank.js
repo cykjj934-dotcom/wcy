@@ -19,6 +19,8 @@ function render_qbank() {
       <button class="btn btn-ghost btn-sm" onclick="importPaperDialog()">导入试卷 JSON</button>
       <button class="btn btn-ghost btn-sm" onclick="qbankShowMissingFigures()">缺图题</button>
       <button class="btn btn-ghost btn-sm" id="qb-answers-btn" onclick="qbankGenerateAnswers()">AI 补答案</button>
+      <button class="btn btn-ghost btn-sm" id="qb-tag-btn" onclick="qbankTagKnowledge()">AI 知识点归类</button>
+      <button class="btn btn-ghost btn-sm" id="qb-expand-btn" onclick="qbankExpandQuestions()">AI 批量出题</button>
       <button class="btn btn-ghost btn-sm" id="qb-regen-btn" onclick="qbankRegenFigures()">重生成配图</button>
       <button class="btn btn-ghost btn-sm" onclick="qbankDuplicatesDialog()">查重清理</button>
       <select id="qb-source" style="width:auto;font-size:.72rem" onchange="qbankSearch()">
@@ -31,7 +33,7 @@ function render_qbank() {
         <option value="manual">手工录入</option>
       </select>
     </div>
-    <p style="font-size:.68rem;color:var(--text-muted);margin-top:.5rem">「上传文档解析」支持 Word/PDF/txt/md 或粘贴文本，自动切题+识别选项+AI 补分类难度。「缺图题」列出题干说"如图"但没配图的题（这些题已从出题池排除，补图即回归）。「重生成配图」把题目条件算成坐标、真题级重画所有"如图"题的配图（标准立体几何走确定性求解，不耗 API 额度）。「查重清理」扫描全库重复题：完全相同的可一键清理，仅相似的只列出待你判断——相似不等于重复，自动删会误伤变式题。</p>
+    <p style="font-size:.68rem;color:var(--text-muted);margin-top:.5rem">「上传文档解析」支持 Word/PDF/txt/md 或粘贴文本，自动切题+识别选项+AI 补分类难度。「缺图题」列出题干说"如图"但没配图的题（这些题已从出题池排除，补图即回归）。「AI 知识点归类」给未标注知识点的题打标签（决定认知诊断/薄弱点推荐能否覆盖到这些题；知识点只能从既有知识点树里选，不接受模型自创）。「AI 批量出题」为题量不足的知识点生成选择/填空/解答题（独立复解校验，答案对不上直接丢弃，耗时较长会在后台持续跑）。「重生成配图」把题目条件算成坐标、真题级重画所有"如图"题的配图（标准立体几何走确定性求解，不耗 API 额度）。「查重清理」扫描全库重复题：完全相同的可一键清理，仅相似的只列出待你判断——相似不等于重复，自动删会误伤变式题。</p>
   </div>
   <div id="qb-paper-bar" class="hidden card" style="position:sticky;top:0;z-index:20;padding:.6rem 1rem;margin-bottom:.75rem;display:flex;align-items:center;gap:.75rem;border-color:var(--blue)">
     <span style="font-size:.78rem">已选 <b id="qb-paper-count">0</b> 题</span>
@@ -46,6 +48,8 @@ function render_qbank() {
   window._qbPaperSel = new Map();
   qbankSearch();
   qbankAnswersRefresh();
+  qbankTagRefresh();
+  qbankExpandRefresh();
 }
 
 const QTYPE_LABEL = { fill: '填空', single_choice: '单选', multi_choice: '多选', solution: '解答' };
@@ -252,7 +256,7 @@ async function qbankSaveQuestion(qid) {
 }
 
 async function qbankDeleteQuestion(qid) {
-  if (!confirm(`确定删除题目 #${qid}？其子题与试卷引用会一并移除，不可恢复。`)) return;
+  if (!await confirmDialog(`确定删除题目 #${qid}？其子题与试卷引用会一并移除，不可恢复。`, { danger: true })) return;
   try {
     await safeApi(`/questions/${qid}`, { method: 'DELETE' });
     showToast('已删除');
@@ -358,6 +362,8 @@ function docImportRenderPreview() {
         <input value="${esc(it.answer || '')}" style="flex:1;font-size:.7rem" onchange="_dimpItems[${i}].answer=this.value">
       </div>
     </div>`).join('');
+  // 预览里的题干/选项公式也要真渲染——老师核对导入质量靠的就是这一眼
+  setTimeout(() => renderMath($('dimp-preview')), 80);
 }
 
 async function docImportCommit() {
@@ -449,7 +455,7 @@ async function qbankRegenFigures() {
     return;
   }
   
-  if (!confirm('用强模型把题目条件算成坐标，真题级重画所有"如图"题的配图。\n新图生成成功才覆盖旧图，失败则保留旧图（不会把题变无图）。\n\n建议先在设置页填好 API Key（云端 GLM 更稳更快）。现在开始？')) return;
+  if (!await confirmDialog('用强模型把题目条件算成坐标，真题级重画所有"如图"题的配图。\n新图生成成功才覆盖旧图，失败则保留旧图（不会把题变无图）。\n\n建议先在设置页填好 API Key（云端 GLM 更稳更快）。现在开始？')) return;
   
   try {
     await safeApi('/questions/regenerate-figures?scope=all', { method: 'POST' });
@@ -496,7 +502,7 @@ async function qbankRegenFigures() {
 
 // 停止配图重生成
 async function qbankCancelRegen() {
-  if (!confirm('确定要停止配图重生成任务吗？\n已生成的配图会保留，未生成的题目保持原配图。')) return;
+  if (!await confirmDialog('确定要停止配图重生成任务吗？\n已生成的配图会保留，未生成的题目保持原配图。')) return;
   
   try {
     await safeApi('/questions/regenerate-figures', { method: 'DELETE' });
@@ -600,11 +606,132 @@ async function qbankGenerateAnswers() {
   try { s = await safeApi('/questions/generate-answers/status'); } catch (e) { /* 忽略 */ }
   if (s && !s.missing) { showToast('没有缺答案的题', 'info'); return; }
   const n = s ? s.missing : '若干';
-  if (!confirm(`用 AI 为 ${n} 道缺答案的题解题补全（含解析）。\n补全前这些题不会出现在学生练习中；AI 答案可能有错，建议之后抽查核对。\n现在开始？`)) return;
+  if (!await confirmDialog(`用 AI 为 ${n} 道缺答案的题解题补全（含解析）。\n补全前这些题不会出现在学生练习中；AI 答案可能有错，建议之后抽查核对。\n现在开始？`)) return;
   try { await safeApi('/questions/generate-answers', { method: 'POST', body: JSON.stringify({}) }); }
   catch (e) { showToast(e.message || '启动失败', 'error'); return; }
   showToast('AI 补答案已在后台启动，可离开本页', 'success');
   qbankAnswersRefresh();
+}
+
+// ── AI 知识点归类（认知诊断的数据地基）──
+// 后端任务此前只在文档导入/AI批量出题时自动触发，手工录入的题、导入时
+// AI 未配置而漏标的题、存量待归类题都没有手动补救入口——加这个按钮。
+let _tagPollTimer = null;
+
+async function qbankTagRefresh() {
+  const btn = $('qb-tag-btn');
+  if (!btn) return;
+  let s;
+  try { s = await safeApi('/questions/tag-knowledge/status'); } catch (e) { return; }
+  if (s.running) {
+    btn.textContent = `⏹ 停止归类（${s.done}/${s.total}）`;
+    btn.classList.add('btn-danger'); btn.classList.remove('btn-ghost');
+    if (!_tagPollTimer) qbankTagPoll();
+  } else {
+    btn.textContent = s.untagged > 0 ? `AI 知识点归类（${s.untagged} 题未归类）` : 'AI 知识点归类';
+    btn.classList.remove('btn-danger'); btn.classList.add('btn-ghost');
+  }
+}
+
+function qbankTagPoll() {
+  clearInterval(_tagPollTimer);
+  _tagPollTimer = setInterval(async () => {
+    let s;
+    try { s = await safeApi('/questions/tag-knowledge/status'); } catch (e) { return; }
+    const btn = $('qb-tag-btn');
+    if (s.running) {
+      if (btn) btn.textContent = `⏹ 停止归类（${s.done}/${s.total}）`;
+      return;
+    }
+    clearInterval(_tagPollTimer); _tagPollTimer = null;
+    if (s.total) {
+      showToast(s.cancelled ? `归类已取消：完成 ${s.done}/${s.total}`
+        : `知识点归类完成：成功 ${s.success}/${s.total}${s.conflict ? `（${s.conflict} 题两次判断矛盾，标记待人工确认）` : ''}`,
+        s.cancelled ? 'warning' : 'success');
+    }
+    qbankTagRefresh();
+    qbankSearch();
+  }, 3000);
+}
+
+async function qbankTagKnowledge() {
+  const btn = $('qb-tag-btn');
+  if (btn && btn.textContent.includes('停止')) {
+    try { await safeApi('/questions/tag-knowledge', { method: 'DELETE' }); showToast('正在停止归类任务…', 'info'); }
+    catch (e) { showToast(e.message || '停止失败', 'error'); }
+    return;
+  }
+  let s = null;
+  try { s = await safeApi('/questions/tag-knowledge/status'); } catch (e) { /* 忽略 */ }
+  if (s && !s.untagged) { showToast('没有未归类的题', 'info'); return; }
+  const n = s ? s.untagged : '若干';
+  if (!await confirmDialog(`用 AI 为 ${n} 道题标注知识点（决定认知诊断/薄弱点推荐能否覆盖到这些题）。\n知识点只能从题库既有知识点树中选，模型自创的一律拒收；置信度低会二次校验，两次矛盾则跳过不误标。\n现在开始？`)) return;
+  try { await safeApi('/questions/tag-knowledge', { method: 'POST', body: JSON.stringify({}) }); }
+  catch (e) { showToast(e.message || '启动失败', 'error'); return; }
+  showToast('AI 知识点归类已在后台启动，可离开本页', 'success');
+  qbankTagRefresh();
+}
+
+// ── 批量扩充选择/填空/解答题（覆盖题量不足的知识点）──
+// 每次调用真实 API 耗时 10~130+ 秒（免费层排队波动大），全量跑完可能一两
+// 小时——轮询间隔拉长到 5s，减少空转请求；按钮文案如实标注"耗时较长"。
+let _expandPollTimer = null;
+
+async function qbankExpandRefresh() {
+  const btn = $('qb-expand-btn');
+  if (!btn) return;
+  let s;
+  try { s = await safeApi('/questions/expand-questions/status'); } catch (e) { return; }
+  if (s.running) {
+    btn.textContent = `⏹ 停止出题（${s.done}/${s.total}，已新增${s.created_total}题）`;
+    btn.classList.add('btn-danger'); btn.classList.remove('btn-ghost');
+    if (!_expandPollTimer) qbankExpandPoll();
+  } else {
+    btn.textContent = s.pending_targets > 0
+      ? `AI 批量出题（${s.pending_targets} 个知识点缺题）` : 'AI 批量出题';
+    btn.classList.remove('btn-danger'); btn.classList.add('btn-ghost');
+  }
+}
+
+function qbankExpandPoll() {
+  clearInterval(_expandPollTimer);
+  _expandPollTimer = setInterval(async () => {
+    let s;
+    try { s = await safeApi('/questions/expand-questions/status'); } catch (e) { return; }
+    const btn = $('qb-expand-btn');
+    if (s.running) {
+      if (btn) btn.textContent = `⏹ 停止出题（${s.done}/${s.total}，已新增${s.created_total}题）` +
+        (s.current ? ` · ${s.current}` : '');
+      return;
+    }
+    clearInterval(_expandPollTimer); _expandPollTimer = null;
+    if (s.total) {
+      showToast(s.cancelled
+        ? `批量出题已取消：处理 ${s.done}/${s.total}，新增 ${s.created_total} 题`
+        : `批量出题完成：处理 ${s.done} 个知识点，新增 ${s.created_total} 题${s.failed ? `（${s.failed} 个知识点未产出，见服务端日志）` : ''}`,
+        s.cancelled ? 'warning' : 'success');
+    }
+    qbankExpandRefresh();
+    qbankSearch();
+  }, 5000);
+}
+
+async function qbankExpandQuestions() {
+  const btn = $('qb-expand-btn');
+  if (btn && btn.textContent.includes('停止')) {
+    try { await safeApi('/questions/expand-questions', { method: 'DELETE' }); showToast('正在停止批量出题任务…', 'info'); }
+    catch (e) { showToast(e.message || '停止失败', 'error'); }
+    return;
+  }
+  let s = null;
+  try { s = await safeApi('/questions/expand-questions/status'); } catch (e) { /* 忽略 */ }
+  if (s && !s.pending_targets) { showToast('题量已经够了，没有需要扩充的知识点', 'info'); return; }
+  const n = s ? s.pending_targets : '若干';
+  if (!await confirmDialog(`用 AI 为 ${n} 个题量不足的知识点批量生成选择/填空/解答题（每题独立复解校验，答案对不上直接丢弃不入库）。\n单次生成 10~130+ 秒不等，全量跑完可能耗时一两个小时，会在后台持续运行，可随时离开本页或中途停止。\n现在开始？`)) return;
+  try { await safeApi('/questions/expand-questions', { method: 'POST', body: JSON.stringify({}) }); }
+  catch (e) { showToast(e.message || '启动失败', 'error'); return; }
+  showToast('批量出题已在后台启动，可离开本页', 'success');
+  qbankExpandRefresh();
 }
 
 // ── 缺图题清单 ──
@@ -766,7 +893,7 @@ async function qbankGenFigure(qid, btn) {
 }
 
 async function qbankDeleteFigure(qid) {
-  if (!confirm('删除该题配图？')) return;
+  if (!await confirmDialog('删除该题配图？', { danger: true })) return;
   try {
     await safeApi(`/questions/${qid}/figure`, { method: 'DELETE' });
     showToast('已删除');
@@ -870,7 +997,7 @@ async function qbankDuplicatesDialog() {
 
 async function qbankPurgeDuplicates(ids) {
   if (!ids || !ids.length) return;
-  if (!confirm(`确定删除这 ${ids.length} 道重复题？不可恢复。`)) return;
+  if (!await confirmDialog(`确定删除这 ${ids.length} 道重复题？不可恢复。`, { danger: true })) return;
   try {
     const r = await safeApi('/questions/duplicates/purge', {
       method: 'POST', body: JSON.stringify({ ids }),

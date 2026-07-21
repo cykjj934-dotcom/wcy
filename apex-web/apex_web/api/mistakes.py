@@ -34,6 +34,14 @@ def add_manual_mistake(req: ManualMistakeRequest) -> dict[str, Any]:
     content = req.content.strip()
     if len(content) < 5:
         raise HTTPException(422, "题干太短")
+    # 质量门禁：手动录题是唯一没有解析/查重把关的入库口，历史上被调试残留
+    # 灌进 13 条"测试完整修复最终版"之类的垃圾题，还混进了学生出题池。
+    # 判据：太短又没有任何数学符号的，基本不可能是真题。
+    from apex_web.core.practice import _MATHY_RE
+    if len(content) < 12 and not _MATHY_RE.search(content):
+        raise HTTPException(422, "题干不像一道题（太短且不含任何数学符号），请补全题面")
+    if content.startswith(("测试", "test", "Test", "TEST")):
+        raise HTTPException(422, "题干以「测试」开头，疑似调试内容，已拒绝入库")
 
     main_db = get_main_db()
     # 已有同题就直接挂错误记录，不重复建题

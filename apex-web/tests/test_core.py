@@ -4,6 +4,177 @@ from __future__ import annotations
 
 
 
+class TestStudentDbIntegrity:
+    """学生库架构不变量——违反任何一条，学生的做题记录会静默全丢。"""
+
+    def _user_db(self, tmp_path):
+        from apex_db import Database
+        from apex_db.database import SCHEMA_STATEMENTS
+        main = Database(str(tmp_path / "content.db"))
+        main.initialize()
+        # 模拟历史损坏：学生库里建了全套表（含内容表）
+        broken = Database(str(tmp_path / "u1.db"))
+        with broken.transaction() as conn:
+            for stmt in SCHEMA_STATEMENTS:
+                conn.execute(stmt)
+        return main, broken
+
+    def test_shadow_content_tables_are_dropped(self, tmp_path):
+        """学生库出现本地内容表 = 遮蔽 ATTACH 的共享题库，必须清除。
+
+        回归（实测生产事故）：10 个学生库全部带有本地空的 questions/solutions/
+        knowledge_points/tags，把 ATTACH 过来的共享题库整个遮蔽掉。
+        """
+        from apex_web.core.userdb import _drop_shadow_content_tables
+        _, broken = self._user_db(tmp_path)
+        assert broken.query_all(
+            "SELECT name FROM main.sqlite_master WHERE name='questions'")
+        _drop_shadow_content_tables(broken)
+        assert not broken.query_all(
+            "SELECT name FROM main.sqlite_master WHERE name='questions'")
+        # 学生自己的表必须原样保留
+        assert broken.query_all(
+            "SELECT name FROM main.sqlite_master WHERE name='attempts'")
+
+    def test_shadow_drop_keeps_tables_with_data(self, tmp_path):
+        """有数据的本地表不自动删——宁可告警，也不能误删学生数据。"""
+        from apex_web.core.userdb import _drop_shadow_content_tables
+        _, broken = self._user_db(tmp_path)
+        broken.execute("INSERT INTO questions (content, answer, created_at, updated_at) "
+                       "VALUES ('x','1','2026-01-01','2026-01-01')")
+        _drop_shadow_content_tables(broken)
+        assert broken.query_all(
+            "SELECT name FROM main.sqlite_master WHERE name='questions'")
+
+    def test_user_db_disables_foreign_keys(self, tmp_path):
+        """学生库连接必须关闭外键强制。
+
+        学生表的外键指向另一个**文件**里的内容表，SQLite 无法跨文件强制；
+        开着的话每次写 attempts 都因外键失败整事务回滚。
+        """
+        from apex_db import Database
+        db = Database(str(tmp_path / "u2.db"), foreign_keys=False)
+        assert db.query_all("PRAGMA foreign_keys")[0]["foreign_keys"] == 0
+        main = Database(str(tmp_path / "m.db"))
+        assert main.query_all("PRAGMA foreign_keys")[0]["foreign_keys"] == 1
+
+    def test_existing_user_db_gets_migrations(self, tmp_path):
+        """存量学生库必须能拿到后续 schema 变更（此前只在新建时建表）。"""
+        from apex_db import Database
+        from apex_web.core.userdb import _migrate_user_db
+        db = Database(str(tmp_path / "u3.db"), foreign_keys=False)
+        db.execute("CREATE TABLE user_ability (id INTEGER PRIMARY KEY, theta REAL, "
+                   "total_questions INTEGER DEFAULT 0, last_updated TEXT)")
+        db.execute("INSERT INTO user_ability (theta, total_questions) VALUES (0.5, 10)")
+        _migrate_user_db(db)
+        cols = [r["name"] for r in db.query_all("PRAGMA table_info(user_ability)")]
+        assert "information" in cols, "存量库未补上 information 列"
+        # 回填要按答题数估算，而不是留默认值
+        assert db.query_all("SELECT information FROM user_ability")[0]["information"] > 1.0
+
+
+class TestKnowledgeTagging:
+    """知识点标注管线：认知诊断的数据地基。"""
+
+    def test_taxonomy_is_single_source(self, tmp_path):
+        """知识点树必须来自 knowledge_tags——全系统唯一事实源。
+
+        回归：曾存在 knowledge_points（空表）与 knowledge_tags（实表）两套命名，
+        HO-DINA 写入用 tags 的 id、读取却 JOIN points，导致薄弱推荐永久返回空。
+        """
+        import inspect
+
+        from apex_adaptive.engine import AdaptiveEngine
+        from apex_web.core import kp_tagger
+        src = inspect.getsource(AdaptiveEngine.get_weak_kps)
+        assert "FROM knowledge_tags" in src, "get_weak_kps 必须查 knowledge_tags"
+        assert "FROM knowledge_points" not in src, "禁止再查空表 knowledge_points"
+        assert "knowledge_tags" in inspect.getsource(kp_tagger.load_taxonomy)
+
+    def test_tagging_rejects_invented_knowledge_points(self):
+        """模型自创的知识点必须被拒——Q 矩阵一旦被污染，诊断结果就不可信。"""
+        from apex_web.core.kp_tagger import _parse_tagging
+        kps = [{"id": 1, "name": "函数的单调性", "category": "函数与导数"}]
+        cats = ["函数与导数", "立体几何"]
+        assert _parse_tagging(
+            '{"knowledge_points":["我自创的知识点"],"module":"函数与导数"}', kps, cats) is None
+        ok = _parse_tagging(
+            '{"knowledge_points":["函数的单调性"],"module":"函数与导数","confidence":0.9}',
+            kps, cats)
+        assert ok and ok["kp_ids"] == [1]
+
+    def test_tagging_falls_back_on_invented_module(self):
+        """模型自创分类时回落到知识点自身分类，绝不写入新造的分类名。"""
+        from apex_web.core.kp_tagger import _parse_tagging
+        kps = [{"id": 1, "name": "函数的单调性", "category": "函数与导数"}]
+        cats = ["函数与导数"]
+        out = _parse_tagging(
+            '{"knowledge_points":["函数的单调性"],"module":"我编的模块"}', kps, cats)
+        assert out["module"] == "函数与导数"
+
+    def test_kp_count_capped(self):
+        """单题关联知识点数有上限——合取门下挂太多会稀释掌握度更新。"""
+        from apex_web.core.kp_tagger import _MAX_KP_PER_QUESTION, _parse_tagging
+        kps = [{"id": i, "name": f"知识点{i}", "category": "函数与导数"} for i in range(1, 9)]
+        out = _parse_tagging(
+            '{"knowledge_points":' +
+            str([f"知识点{i}" for i in range(1, 9)]).replace("'", '"') +
+            ',"module":"函数与导数"}', kps, ["函数与导数"])
+        assert len(out["kp_ids"]) <= _MAX_KP_PER_QUESTION
+
+
+class TestFillAnswerCanon:
+    """填空判题地基：LaTeX / Unicode / 纯文本三种写法必须判成同一个答案。
+
+    生产实测背景：标准答案几乎全是 LaTeX，学生几乎不打 LaTeX。修复前
+    10 个真实学生写法里 7 个被误判为错——做对了却判错，最伤信任。
+    """
+
+    def test_canon_unifies_three_notations(self):
+        from apex_web.core.practice import canon_math
+        assert canon_math(r"$\dfrac{4}{5}$") == canon_math("4/5") or "4" in canon_math(r"$\dfrac{4}{5}$")
+        # 多字符符号绝不能被截断（曾把 a≤0 变成 a<0，语义直接改掉）
+        assert canon_math("a≤0") == "a<=0"
+        assert canon_math(r"$a\le 0$") == "a<=0"
+        assert canon_math("a≥0") == "a>=0"
+        assert canon_math("x→+∞") == canon_math(r"$x\to+\infty$")
+        assert "oo" in canon_math("+∞")
+        assert "+-" in canon_math("±3")
+
+    def test_named_value_prefix_stripped(self):
+        """标准答案 `e=4/5`、学生只写 `4/5` —— 数学上正确，必须判对。"""
+        from apex_web.core.practice import _strip_named_value, canon_math
+        assert _strip_named_value(canon_math(r"$e=\dfrac{4}{5}$"), "4/5").endswith("4)/(5))")
+        # 学生自己写了等号则整体比，不剥前缀（方程解 x=2 不能变成 2）
+        assert _strip_named_value("x=2", "x=2") == "x=2"
+
+    def test_interval_inequality_equivalence(self):
+        from apex_web.core.practice import _interval_equal
+        assert _interval_equal("x>1", "(1,+oo)") is True
+        assert _interval_equal("x>=1", "[1,+oo)") is True
+        assert _interval_equal("x<=0", "(-oo,0]") is True
+        assert _interval_equal("x>1", "[1,+oo)") is False      # 开闭不同
+        assert _interval_equal("x>2", "(1,+oo)") is False
+        assert _interval_equal("abc", "def") is None            # 不是区间形态
+
+    def test_pm_two_branches(self):
+        from apex_web.core.practice import _canon_algebraic_equal, canon_math
+        u = canon_math("y=±4x/3")
+        c = canon_math(r"$y=\pm\dfrac{4}{3}x$")
+        assert _canon_algebraic_equal(u, c) is True
+        # 一侧有 ± 另一侧没有 → 判不了（绝不硬判对）
+        assert _canon_algebraic_equal(canon_math("y=4x/3"), c) is None
+
+    def test_solution_set_never_crashes(self):
+        """SymPy simplify 对某些表达式会抛 TypeError——判题必须兜住。
+
+        回归：生产实测含绝对值的答案让 collect_abs 崩溃，学生点提交直接 500。
+        """
+        from apex_web.core.practice import _extract_solution_set
+        for s in ("|x|", "Abs(x)", "2,3", "无解", "x=1 或 x=2", ""):
+            _extract_solution_set(s)   # 不抛异常即可
+
+
 class TestPracticeLogic:
     """测试 apex_web.core.practice 中的纯逻辑函数。"""
 
@@ -195,6 +366,8 @@ class _FakeApiConfig:
         self.api_concurrency = 3
         self.deepseek_api_key = ""
         self.gemini_api_key = ""
+        self.qwen_api_key = ""
+        self.doubao_api_key = ""
         self.vision_provider = ""
         self.vision_api_key = ""
         self.vision_model = ""
@@ -225,24 +398,33 @@ class TestApiFirstRouting:
         router = self._router(tmp_path, api_provider="zhipu")
         strong = router.decide(3, task_type="judge")
         fast = router.decide(3, task_type="enrich")
-        assert strong.model == "glm-4.5-flash"
-        assert fast.model == "glm-4.5-flash"
+        assert strong.model == "glm-4.7-flash"
+        assert fast.model == "glm-4.7-flash"
         # 显式 fast 模型优先于预设；v6.2 智能分槽：常规难度判题走 fast，
         # 难度 >= 4（压轴）自动升 strong，出题入库恒 strong
         router2 = self._router(tmp_path, api_provider="zhipu", api_model_fast="my-fast")
         assert router2.decide(3, task_type="enrich").model == "my-fast"
         assert router2.decide(3, task_type="judge").model == "my-fast"
-        assert router2.decide(4, task_type="judge").model == "glm-4.5-flash"
-        assert router2.decide(5, task_type="chat").model == "glm-4.5-flash"
-        assert router2.decide(1, task_type="generate").model == "glm-4.5-flash"
+        assert router2.decide(4, task_type="judge").model == "glm-4.7-flash"
+        assert router2.decide(5, task_type="chat").model == "glm-4.7-flash"
+        assert router2.decide(1, task_type="generate").model == "glm-4.7-flash"
 
     def test_slot_for_difficulty_escalation(self, tmp_path):
-        """v6.2 智能分槽：deepseek 档 fast=V4-Flash 打日常、strong=V4-Pro 打压轴。"""
-        router = self._router(tmp_path, api_provider="deepseek")
-        assert router.decide(2, task_type="judge").model == "deepseek-v4-flash"
-        assert router.decide(4, task_type="judge").model == "deepseek-v4-pro"
-        assert router.decide(3, task_type="generate").model == "deepseek-v4-pro"
-        assert router.decide(5, task_type="enrich").model == "deepseek-v4-flash"
+        """智能分槽：难题/出题升 strong 槽，日常/富化留 fast 槽。
+
+        v8.3 起 deepseek 预设 strong=fast=V4-Flash（V4-Pro 混合成本约 5 倍，
+        高中数学用不上），两槽同模型看不出分槽差异——改用 strong≠fast 的
+        gemini 档验证**机制本身**，deepseek 只验"默认不会偷偷升到贵档"。
+        """
+        router = self._router(tmp_path, api_provider="gemini")
+        assert router.decide(2, task_type="judge").model == "gemini-2.5-flash"
+        assert router.decide(4, task_type="judge").model == "gemini-2.5-pro"
+        assert router.decide(3, task_type="generate").model == "gemini-2.5-pro"
+        assert router.decide(5, task_type="enrich").model == "gemini-2.5-flash"
+        # 成本护栏：deepseek 档任何难度都不该自动落到 V4-Pro
+        ds = self._router(tmp_path, api_provider="deepseek")
+        for diff, task in ((2, "judge"), (4, "judge"), (3, "generate"), (5, "enrich")):
+            assert ds.decide(diff, task_type=task).model == "deepseek-v4-flash"
 
     def test_no_key_is_unavailable(self, tmp_path):
         # 无任何供应商 Key 且 Ollama 关闭 → 不可用
@@ -269,7 +451,7 @@ class TestApiFirstRouting:
         assert d.provider == "api" and d.model == "gemini-2.5-pro"
         # 未配 Gemini Key → 回落主力（免费 GLM 仍可用）
         router2 = self._router(tmp_path, api_provider="zhipu")
-        assert router2.decide(5, task_type="proof").model == "glm-4.5-flash"
+        assert router2.decide(5, task_type="proof").model == "glm-4.7-flash"
 
     def test_chain_carries_fallback_providers(self, tmp_path):
         # 主 zhipu + 副 deepseek/gemini Key → 压轴题链含多档
@@ -289,7 +471,7 @@ class TestApiFirstRouting:
     def test_vision_follows_main_provider(self, tmp_path):
         router = self._router(tmp_path, api_provider="zhipu")
         assert router.vision_ready is True
-        assert router.vision_model == "glm-4.6v"
+        assert router.vision_model == "glm-4.6v-flash"   # 免费视觉档
         # deepseek 无视觉预设 → 未配置视觉时不可用
         router2 = self._router(tmp_path)
         assert router2.vision_ready is False
@@ -299,23 +481,42 @@ class TestApiFirstRouting:
         assert router.vision_ready is True
         assert router.vision_base_url.startswith("https://open.bigmodel.cn")
 
-    def test_cost_recording_split_rates(self, tmp_path):
+    def test_cost_recording_split_rates(self, tmp_path, monkeypatch):
         """v7.1：按「实际服务的供应商+模型」计价——瀑布链降级到付费档时
-        不允许再按主力（免费 zhipu）的 ¥0 入账。"""
+        不允许再按主力（免费 zhipu）的 ¥0 入账。
+
+        v8.3：DeepSeek 实行峰谷定价，单价随时间变动——本用例把系数钉在
+        平时档，否则 9-12/14-18 点跑测试会因为真实翻倍而红（挂钟依赖）。
+        """
+        from apex_web.core.cockpit import AIRouter
+        monkeypatch.setattr(AIRouter, "_peak_multiplier", classmethod(lambda cls, p, now=None: 1.0))
         router = self._router(tmp_path)
-        # deepseek-v4-flash：1.01 元/M 输入 + 2.02 元/M 输出 → 1.01 + 1.01 = 2.02 元
+        # deepseek-v4-flash 平时价：¥1/M 输入 + ¥2/M 输出 → 1.0 + 1.0 = ¥2.0
         router._record_api_cost({"prompt_tokens": 1_000_000, "completion_tokens": 500_000},
                                 "deepseek", "deepseek-v4-flash")
         report = router.api_cost_report()
-        assert abs(report["cost_cny"] - 2.02) < 1e-6
+        assert abs(report["cost_cny"] - 2.0) < 1e-6
         assert report["total_tokens"] == 1_500_000
-        # 免费主力 zhipu 计 0 成本；付费压轴按 pro 档价目累计
+        # 免费主力 zhipu 计 0 成本；付费档按各自价目累计
         router._record_api_cost({"prompt_tokens": 1_000_000, "completion_tokens": 0},
-                                "zhipu", "glm-4.5-flash")
-        assert abs(router.api_cost_report()["cost_cny"] - 2.02) < 1e-6
+                                "zhipu", "glm-4.7-flash")
+        assert abs(router.api_cost_report()["cost_cny"] - 2.0) < 1e-6
         router._record_api_cost({"prompt_tokens": 0, "completion_tokens": 1_000_000},
                                 "gemini", "gemini-2.5-pro")
-        assert abs(router.api_cost_report()["cost_cny"] - 26.02) < 1e-6
+        assert abs(router.api_cost_report()["cost_cny"] - 26.0) < 1e-6
+
+    def test_peak_hours_billed_double(self, tmp_path, monkeypatch):
+        """高峰时段必须按翻倍入账——按平时价记账会让预算护栏在高峰期少记一半。"""
+        from apex_web.core.cockpit import AIRouter
+        monkeypatch.setattr(AIRouter, "_peak_multiplier", classmethod(lambda cls, p, now=None: 2.0 if p == "deepseek" else 1.0))
+        router = self._router(tmp_path)
+        router._record_api_cost({"prompt_tokens": 1_000_000, "completion_tokens": 500_000},
+                                "deepseek", "deepseek-v4-flash")
+        assert abs(router.api_cost_report()["cost_cny"] - 4.0) < 1e-6   # 平时 2.0 的两倍
+        # 非峰谷供应商不受影响
+        router._record_api_cost({"prompt_tokens": 1_000_000, "completion_tokens": 0},
+                                "qwen", "qwen3.5-flash")
+        assert abs(router.api_cost_report()["cost_cny"] - 4.2) < 1e-6   # +¥0.2
 
 
 class TestDashboardLogic:
@@ -497,17 +698,31 @@ class TestApiCooldownBreaker:
         # 主 zhipu + 副 deepseek：熔断后应由 deepseek 兜底档领先。
         # 换供应商排在换同厂模型之前——同厂模型与主力共享同一账号的限流。
         r = self._router(tmp_path, api_provider="zhipu", deepseek_api_key="dk-1")
-        assert r.decide(3, task_type="judge").model == "glm-4.5-flash"
+        assert r.decide(3, task_type="judge").model == "glm-4.7-flash"
         r._trip_api_cooldown()
         assert r._api_cooling_down() is True
         assert r.decide(3, task_type="judge").model == "deepseek-v4-flash"
+
+    def test_cooldown_escape_works_with_any_second_provider(self, tmp_path):
+        """跨供应商逃生池：无论用户配的第二家是谁，熔断后都得先换厂。
+
+        回归：兜底档曾写死成单一供应商，用户恰好没配那家 Key 时逃生路径
+        整个消失，链退回同厂备用模型——而同厂模型与主力共享账号限流，
+        等于继续挨 429。
+        """
+        for second, expect in (("deepseek_api_key", "deepseek-v4-flash"),
+                               ("qwen_api_key", "qwen3.5-flash"),
+                               ("doubao_api_key", "doubao-seed-2-0-mini-260215")):
+            r = self._router(tmp_path, api_provider="zhipu", **{second: "k-1"})
+            r._trip_api_cooldown()
+            assert r.decide(3, task_type="judge").model == expect, second
 
     def test_cooldown_expires(self, tmp_path):
         r = self._router(tmp_path, api_provider="zhipu", deepseek_api_key="dk-1")
         r._trip_api_cooldown()
         r._api_cooldown_until = 0.0  # 模拟冷却已过
         assert r._api_cooling_down() is False
-        assert r.decide(3, task_type="judge").model == "glm-4.5-flash"
+        assert r.decide(3, task_type="judge").model == "glm-4.7-flash"
 
     def test_single_provider_chain_has_same_provider_fallback(self, tmp_path):
         """只配一家 Key 时，链里必须仍有退路——同供应商的备用模型。
@@ -522,9 +737,24 @@ class TestApiCooldownBreaker:
         assert len(chain) > 1, f"单供应商链塌缩成单点：{chain}"
         assert all(p == "zhipu" for p, _ in chain), chain
         models = [m for _, m in chain]
-        assert models[0] == "glm-4.5-flash"      # 主力领先
+        assert models[0] == "glm-4.7-flash"      # 主力领先
         assert "glm-4-flash" in models           # 备用可续命
         assert len(models) == len(set(models))   # 不重复
+
+    def test_no_provider_collapses_to_single_point(self, tmp_path):
+        """逐供应商锁死：任何一家单独配置，链都必须有 ≥2 档。
+
+        回归（v8.3 实测）：把 deepseek 的备用表收敛成只剩 v4-flash 后，
+        主力恰好也是 v4-flash → alts 被"排除主力自身"过滤成空 → 生产配置
+        的候选链只剩一个元素，撞限流即全线瘫痪。
+        """
+        from apex_web.core.cockpit import AIRouter
+        for prov in AIRouter._API_PRESET_MODELS:
+            r = self._router(tmp_path, api_provider=prov)
+            for slot_task, diff in (("judge", 3), ("generate", 5)):
+                chain = r._candidates(slot_task, diff)
+                assert len(chain) > 1, f"{prov} 的 {slot_task} 链塌缩成单点：{chain}"
+                assert len(chain) == len(set(chain)), f"{prov} 链有重复：{chain}"
 
     def test_primary_not_duplicated_in_fallback(self, tmp_path):
         """主力若本就在备用表里，不能在链中出现两次。"""

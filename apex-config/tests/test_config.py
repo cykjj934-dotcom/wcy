@@ -39,7 +39,7 @@ def test_zero_config_defaults(tmp_path: Path) -> None:
     assert config.environment == "production"
     # v5.8：默认供应商切换为智谱（GLM-4.7-Flash 永久免费）
     assert config.api_enabled is True
-    assert config.api_provider == "zhipu"
+    assert config.api_provider == "agnes"
     assert config.api_key == ""
     # v8.0：本地 Ollama 已复活（CPU 混合架构）
     assert hasattr(config, "ollama_enabled")
@@ -79,10 +79,10 @@ def test_config_file_written_on_first_run() -> None:
 
 def test_hot_update_whitelist() -> None:
     get_config()
-    updated = update_config(daily_xp_goal=200, ui_theme="light", api_provider="zhipu")
+    updated = update_config(daily_xp_goal=200, ui_theme="light", api_provider="agnes")
     assert updated.daily_xp_goal == 200
     assert updated.ui_theme == "light"
-    assert updated.api_provider == "zhipu"
+    assert updated.api_provider == "agnes"
     # 再次获取应拿到更新后的单例
     assert get_config().daily_xp_goal == 200
 
@@ -260,15 +260,24 @@ def test_primary_key_env_var(monkeypatch: pytest.MonkeyPatch) -> None:
     assert config.api_key == "sk-from-new-env"
 
 
-def test_migrate_deepseek_to_zhipu_default_user() -> None:
-    """v5.8：存量用户 api_provider=deepseek 且未自定义模型时自动迁移为 zhipu。"""
-    _write_legacy_config({"api_provider": "deepseek"})
+def test_clearing_model_never_flips_provider() -> None:
+    """迁移逻辑不得改写用户显式配过的供应商（v8.3 删除的有害规则）。
+
+    旧规则：api_provider==deepseek 且 api_model 为空 → 自动改成 zhipu。
+    实测危害：它只翻 provider，不动 api_key / api_model_fast，于是用户拿着
+    DeepSeek 的 Key、配置却被改成 zhipu、fast 槽仍是 deepseek-v4-flash——
+    「用 DeepSeek 的 Key 去智谱端点要 deepseek 模型」，全线 401/404。
+    而清空模型名恰恰是「回到供应商预设」的正常操作。
+    """
+    _write_legacy_config({"api_provider": "deepseek", "api_model": "",
+                          "api_model_fast": "deepseek-v4-flash"})
     config = load_config()
-    assert config.api_provider == "zhipu"
+    assert config.api_provider == "deepseek"       # 绝不静默翻供应商
+    assert config.api_model_fast == "deepseek-v4-flash"
 
 
-def test_migrate_deepseek_to_zhipu_skips_custom_model() -> None:
-    """v5.8：用户已自定义模型时不迁移 provider，保留其选择。"""
+def test_migration_keeps_custom_model() -> None:
+    """用户自定义模型原样保留。"""
     _write_legacy_config({"api_provider": "deepseek", "api_model": "my-model"})
     config = load_config()
     assert config.api_provider == "deepseek"
@@ -304,7 +313,7 @@ class TestKeyStorage:
         monkeypatch.setenv("APEX_DEEPSEEK_KEY", "dk-from-env")
         # 环境变量注入的副供应商 Key 被 cockpit 读取（此处验证 config 不崩）
         cfg = apex_config.load_config(tmp_path)
-        assert cfg.api_provider == "zhipu"
+        assert cfg.api_provider == "agnes"
 
     def test_env_override_bad_number_does_not_crash(self, tmp_path, monkeypatch):
         """审计 #20：数值字段给 "abc" 这类坏值时忽略覆盖，绝不炸配置加载。"""

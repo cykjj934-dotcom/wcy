@@ -68,6 +68,150 @@ def _norm_compare(text: str) -> str:
     return _STRIP_RE.sub("", s).lower()
 
 
+# ── 数学答案规范化（填空判题的地基）────────────────────────────────
+# 生产实测的根本矛盾：**标准答案是 LaTeX，学生打的是纯文本**。
+#   标准 `$e=\dfrac{4}{5}$`  学生打 `4/5`   → 曾判错
+#   标准 `$(1,+\infty)$`     学生打 `x>1`   → 曾判错
+#   标准 `$a\le 0$`          学生打 `a<=0`  → 曾判错
+#   标准 `$y=\pm\dfrac{4}{3}x$` 学生打 `y=±4x/3` → 曾判错
+# 实测 10 个真实学生写法有 7 个被误判为错——学生做对了却被判错，
+# 这是最伤产品信任的一类 bug。下面把三种表示法（LaTeX / Unicode / ASCII）
+# 统一映射到同一套 ASCII 记法后再比较。
+_LATEX_TO_ASCII: tuple[tuple[str, str], ...] = (
+    (r"\dfrac", r"\frac"), (r"\tfrac", r"\frac"),
+    (r"\leqslant", "<="), (r"\geqslant", ">="),
+    (r"\leq", "<="), (r"\geq", ">="), (r"\le", "<="), (r"\ge", ">="),
+    (r"\neq", "!="), (r"\ne", "!="), (r"\approx", "="),
+    (r"\infty", "oo"), (r"\pm", "+-"), (r"\mp", "-+"),
+    (r"\cdot", "*"), (r"\times", "*"), (r"\div", "/"),
+    (r"\left", ""), (r"\right", ""), (r"\!", ""), (r"\,", ""), (r"\;", ""),
+    (r"\ ", " "),
+)
+# 只放 1:1 的字符映射——多字符的（≤→<=、∞→oo、±→+-）必须走 replace，
+# 放进 maketrans 会被截成单字符（曾把 `a≤0` 变成 `a<0`，语义直接改掉）。
+_UNICODE_TO_ASCII = str.maketrans({
+    "×": "*", "÷": "/", "−": "-", "－": "-", "＋": "+", "／": "/", "·": "*",
+})
+_FRAC_RE = re.compile(r"\\frac\s*\{([^{}]+)\}\s*\{([^{}]+)\}")
+_SQRT_RE = re.compile(r"\\sqrt\s*\{([^{}]+)\}")
+# 形如 `名称 = 值`：e=4/5、E(X)=4、S_n=n^2。学生通常只写值。
+_NAMED_VALUE_RE = re.compile(r"^\s*([a-zA-Z][a-zA-Z0-9_]{0,6}(?:\([^)]{1,6}\))?|[a-zA-Z]_\{?\w{1,3}\}?)\s*=\s*(.+)$")
+
+
+def canon_math(text: str) -> str:
+    """把一个数学答案规范化成统一的 ASCII 记法（LaTeX/Unicode/纯文本同形）。
+
+    只做**表示法**归一，绝不做数学化简——化简交给 SymPy，这里保证的是
+    "同一个数学对象的三种写法长得一样"。
+    """
+    s = (text or "").strip()
+    s = s.replace("$", " ")
+    for a, b in _LATEX_TO_ASCII:
+        s = s.replace(a, b)
+    # \frac{a}{b} → (a)/(b)，\sqrt{x} → sqrt(x)；嵌套分数最多展开三层
+    for _ in range(3):
+        new = _FRAC_RE.sub(r"((\1)/(\2))", s)
+        if new == s:
+            break
+        s = new
+    s = _SQRT_RE.sub(r"sqrt(\1)", s)
+    s = s.translate(_UNICODE_TO_ASCII).translate(_FULLWIDTH)
+    # 多字符替换必须在 translate 之外做（见 _UNICODE_TO_ASCII 注释）
+    s = (s.replace("≤", "<=").replace("≥", ">=").replace("≠", "!=")
+          .replace("∞", "oo").replace("±", "+-")
+          .replace("→", r"\to").replace("⇒", r"\Rightarrow")
+          .replace("∈", r"\in").replace("∪", r"\cup").replace("∩", r"\cap"))
+    s = re.sub(r"\s+", "", s)
+    return s
+
+
+def _strip_named_value(core: str, user: str) -> str:
+    """标准答案是 `名称=值` 而学生只写了值时，剥掉名称前缀再比。
+
+    典型：标准 `e=4/5`（e 是题目问的离心率），学生直接写 `4/5`——
+    数学上完全正确，此前因为多了 `e=` 判错。学生自己写了 `=` 就不剥
+    （那种情况要整体比，如方程解 `x=2`）。
+    """
+    if "=" in user:
+        return core
+    m = _NAMED_VALUE_RE.match(core)
+    return m.group(2).strip() if m else core
+
+
+# 区间 ↔ 不等式：`(1,+oo)` ≡ `x>1`、`[1,+oo)` ≡ `x>=1`、`(-oo,0]` ≡ `x<=0`
+_INTERVAL_RE = re.compile(r"^([\[(])([^,]+),([^,]+)([\])])$")
+_INEQ_RE = re.compile(r"^([a-zA-Z])(<=|>=|<|>)([^<>=]+)$")
+
+
+def _interval_bounds(s: str) -> tuple[str, str, bool, bool] | None:
+    """把区间串解析成 (下界, 上界, 下界闭, 上界闭)；不是区间返回 None。"""
+    m = _INTERVAL_RE.match(s)
+    if not m:
+        return None
+    lb, lo, hi, rb = m.group(1), m.group(2), m.group(3), m.group(4)
+    return lo.strip(), hi.strip(), lb == "[", rb == "]"
+
+
+def _as_interval(s: str) -> tuple[str, str, bool, bool] | None:
+    """区间或单变量不等式 → 统一的区间四元组，便于互认。"""
+    iv = _interval_bounds(s)
+    if iv is not None:
+        return iv
+    m = _INEQ_RE.match(s)
+    if not m:
+        return None
+    op, val = m.group(2), m.group(3).strip()
+    if op in ("<", "<="):
+        return ("-oo", val, False, op == "<=")
+    return (val, "+oo", op == ">=", False)
+
+
+def _interval_equal(a: str, b: str) -> bool | None:
+    """两个"区间/不等式"是否表示同一集合。任一侧不是区间形态返回 None。"""
+    ia, ib = _as_interval(a), _as_interval(b)
+    if ia is None or ib is None:
+        return None
+
+    def _num(x: str) -> str:
+        x = x.replace("+oo", "oo").replace("-oo", "-oo")
+        return x.lstrip("+")
+    return (_num(ia[0]) == _num(ib[0]) and _num(ia[1]) == _num(ib[1])
+            and ia[2] == ib[2] and ia[3] == ib[3])
+
+
+def _canon_algebraic_equal(user_c: str, core_c: str) -> bool | None:
+    """规范化后的两串是否代数等价。判不了返回 None（绝不返回 False 硬判错）。
+
+    `±` 按双分支处理：`y=±(4/3)x` 与 `y=±4x/3` 要求 + 分支与 - 分支都等价。
+    """
+    if not user_c or not core_c:
+        return None
+    if "+-" in user_c or "+-" in core_c:
+        if ("+-" in user_c) != ("+-" in core_c):
+            return None
+        for sign in ("+", "-"):
+            branch = _canon_algebraic_equal(user_c.replace("+-", sign),
+                                            core_c.replace("+-", sign))
+            if branch is not True:
+                return branch
+        return True
+    # 关系式两侧分别比（`y=2x` vs `y=2*x`）；无关系符则整体比
+    if user_c.count("=") == 1 and core_c.count("=") == 1:
+        ul, ur = user_c.split("=")
+        cl, cr = core_c.split("=")
+        left = _canon_algebraic_equal(ul, cl)
+        if left is not True:
+            return left
+        return _canon_algebraic_equal(ur, cr)
+    if any(op in user_c + core_c for op in ("<", ">", "=", "!")):
+        return None
+    try:
+        from apex_math import are_equivalent, parse_expression
+        return bool(are_equivalent(parse_expression(user_c), parse_expression(core_c)))
+    except Exception:  # noqa: BLE001
+        return None
+
+
 _MATH_OP_RE = re.compile(r"[0-9=+\-*/^()<>]")
 
 
@@ -1020,6 +1164,36 @@ def _check_answer_impl(db: Database, qid: int, user_answer: str, *,
         result["detail"] = f"核心答案：{core}"
         return result
 
+    # ── 1b) 规范化比较：LaTeX / Unicode / 纯文本三种写法归一后再比 ──
+    # 学生几乎不会打 LaTeX，标准答案几乎全是 LaTeX。不做这一步，
+    # `4/5` vs `$\dfrac{4}{5}$`、`a<=0` vs `$a\le 0$` 全都会被判错。
+    core_cmp = _strip_named_value(canon_math(core), user)
+    user_cmp = canon_math(user)
+    if core_cmp and user_cmp == core_cmp:
+        result["correct"] = True
+        result["verdict"] = "答案正确"
+        result["detail"] = f"核心答案：{core}"
+        return result
+
+    # ── 1c) 区间 ↔ 不等式互认（(1,+∞) ≡ x>1）──
+    iv = _interval_equal(user_cmp, core_cmp)
+    if iv is not None:
+        result["correct"] = iv
+        result["verdict"] = "答案正确" if iv else "范围有误"
+        result["detail"] = f"核心答案：{core}"
+        if not iv:
+            result["error_type"] = "范围错误"
+        return result
+
+    # ── 1d) 规范化后的代数等价（`4/5` ≡ `\dfrac{4}{5}`、`±` 双分支）──
+    # 直接拿原始串喂 SymPy 是解析不了 LaTeX 的；必须用 canon 后的 ASCII 形态。
+    eq = _canon_algebraic_equal(user_cmp, core_cmp)
+    if eq is True:
+        result["correct"] = True
+        result["verdict"] = "等价正确"
+        result["detail"] = f"核心答案：{core}"
+        return result
+
     # ── 2) 集合答案 ──
     user_set = _as_set(user)
     core_set = _as_set(core)
@@ -1167,7 +1341,13 @@ def _extract_solution_set(text: str) -> set[sp.Expr] | None:
         # 只接受数值解（不接 sin(x)=0 这种参数解）
         if not getattr(expr, "is_number", False) or not expr.is_real:
             return None
-        out.add(sp.simplify(expr))
+        # simplify 必须兜异常：SymPy 内部（collect_abs 等）对某些表达式会抛
+        # TypeError 而非返回原式——生产实测某些含绝对值的答案让判题整个崩掉，
+        # 学生点"提交"直接 500。化简失败时退回未化简的表达式继续比较。
+        try:
+            out.add(sp.simplify(expr))
+        except Exception:  # noqa: BLE001
+            out.add(expr)
     return out if out else None
 
 

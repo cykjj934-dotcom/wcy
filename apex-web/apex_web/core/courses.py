@@ -360,6 +360,78 @@ def set_lesson_questions(db: Database, lesson_id: int, question_ids: list[int]) 
     return len(valid)
 
 
+def add_lesson_questions(db: Database, lesson_id: int, question_ids: list[int]) -> int:
+    """把题目追加挂到某课时（保留已有的，接在后面）——不同于 set_lesson_questions
+    的整体替换：AI 从笔记自动出题场景下，教师可能已经手动选了几道题，
+    再次生成不该把手动选的挤掉。已挂过的题跳过（不重复挂），返回新增数量。
+    """
+    if not db.query_one("SELECT id FROM lessons WHERE id=?", (lesson_id,)):
+        return -1
+    existing = {int(r["question_id"]) for r in db.query_all(
+        "SELECT question_id FROM lesson_questions WHERE lesson_id=?", (lesson_id,))}
+    start_pos = db.query_one(
+        "SELECT COALESCE(MAX(position), -1) AS m FROM lesson_questions WHERE lesson_id=?",
+        (lesson_id,))["m"] + 1
+    to_add: list[int] = []
+    for qid in question_ids:
+        try:
+            qid = int(qid)
+        except (TypeError, ValueError):
+            continue
+        if qid in existing or qid in to_add:
+            continue
+        if db.query_one("SELECT id FROM questions WHERE id=?", (qid,)):
+            to_add.append(qid)
+    with db.transaction() as conn:
+        for i, qid in enumerate(to_add):
+            conn.execute(
+                "INSERT INTO lesson_questions (lesson_id, question_id, position) VALUES (?,?,?)",
+                (lesson_id, qid, start_pos + i),
+            )
+    return len(to_add)
+
+
+def generate_homework_from_note(db: Database, lesson_id: int, note_id: int) -> dict[str, Any]:
+    """从课堂笔记（图片/PDF）自动 OCR + 出题 + 挂载为该课时作业。
+
+    产品诉求：老师上传笔记后不必再手动打开选题器逐题挑选——笔记里的题目
+    直接识别出来，入库后自动挂到这堂课的课后练习。复用 doc_import 现成
+    管线（OCR/规则切题/AI 结构化增强/自洽查重全都有），不重新发明一遍。
+
+    返回 {ok, created, attached, ids, reason?}。同步阻塞调用（OCR+出题
+    可能耗时 10~60+ 秒），调用方（API 层）应放线程池，前端要走长超时白名单。
+    """
+    from . import doc_import
+
+    note = get_note(db, note_id)
+    if not note or int(note["lesson_id"]) != int(lesson_id):
+        return {"ok": False, "created": 0, "attached": 0, "ids": [], "reason": "笔记不存在"}
+    path = note_path(note["filename"])
+    if not path or not path.is_file():
+        return {"ok": False, "created": 0, "attached": 0, "ids": [], "reason": "笔记文件缺失"}
+
+    try:
+        text = doc_import.extract_text_with_vision_fallback(note["orig_name"], path.read_bytes())
+    except ValueError as exc:
+        return {"ok": False, "created": 0, "attached": 0, "ids": [], "reason": str(exc)}
+
+    parsed = doc_import.parse_document(text, use_ai=True)
+    items = parsed.get("items") or []
+    if not items:
+        return {"ok": False, "created": 0, "attached": 0, "ids": [],
+                "reason": parsed.get("reason") or "笔记里没识别出题目"}
+
+    result = doc_import.commit_import(db, items, source="lesson_note")
+    created_ids = result.get("question_ids") or []
+    attached = add_lesson_questions(db, lesson_id, created_ids) if created_ids else 0
+    return {
+        "ok": bool(created_ids), "created": len(created_ids), "attached": max(attached, 0),
+        "ids": created_ids, "skipped": result.get("skipped", 0),
+        "answers_pending": result.get("answers_pending", 0),
+        "reason": result.get("reason") if not created_ids else None,
+    }
+
+
 def lesson_questions(db: Database, lesson_id: int) -> list[dict[str, Any]]:
     """课后练习题卡数据（按挂载顺序，精确取题不做母题→子题解析）。"""
     from apex_db.crud import questions as questions_crud

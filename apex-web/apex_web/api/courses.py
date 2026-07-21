@@ -104,7 +104,7 @@ def get_question_pool_count(
         get_db(), category=category, keyword=keyword, source=source)}
 
 
-@router.get("/{course_id}")
+@router.get("/{course_id:int}")
 def get_course(course_id: int) -> dict[str, Any]:
     detail = core.course_detail(get_db(), course_id)
     if detail is None:
@@ -112,7 +112,7 @@ def get_course(course_id: int) -> dict[str, Any]:
     return detail
 
 
-@router.patch("/{course_id}")
+@router.patch("/{course_id:int}")
 def patch_course(course_id: int, req: CourseUpdate) -> dict[str, Any]:
     require_admin()
     ok = core.update_course(get_main_db(), course_id, title=req.title,
@@ -122,8 +122,14 @@ def patch_course(course_id: int, req: CourseUpdate) -> dict[str, Any]:
     return {"ok": True}
 
 
-@router.delete("/{course_id}")
+@router.delete("/{course_id:int}")
 def remove_course(course_id: int) -> dict[str, Any]:
+    """删除课程（管理员）。
+
+    路径类型约束 `:int`（而非纯 `{course_id}`）：与 question_family.py 的
+    `/{qid:int}` 同一防御——避免后续注册的具名路由被这里的单段通配符先
+    抢先匹配、把路径字面量当 course_id 转 int 失败而 422。已实测确认
+    question_family.py 里同样模式导致过 4 个"停止任务"按钮悄悄失效。"""
     require_admin()
     if not core.delete_course(get_main_db(), course_id):
         raise HTTPException(404, "课程不存在")
@@ -303,6 +309,24 @@ def remove_note(note_id: int) -> dict[str, Any]:
     if not core.delete_note(get_main_db(), note_id):
         raise HTTPException(404, "笔记不存在")
     return {"ok": True}
+
+
+@router.post("/lessons/{lesson_id}/notes/{note_id}/generate-homework")
+def generate_homework(lesson_id: int, note_id: int) -> dict[str, Any]:
+    """从这份课堂笔记 OCR 识别 + AI 出题，自动挂到本课时作业（管理员）。
+
+    不需要再手动打开选题器逐题挑——识别出的题直接入库并追加挂载
+    （不影响已手动选好的题）。同步阻塞调用（OCR + AI 结构化可能耗时
+    10~60+ 秒），走线程池（def）；前端已把这条路径加入长超时白名单。
+    """
+    require_admin()
+    db = get_main_db()
+    if not db.query_one("SELECT id FROM lessons WHERE id=?", (lesson_id,)):
+        raise HTTPException(404, "课时不存在")
+    result = core.generate_homework_from_note(db, lesson_id, note_id)
+    if not result["ok"] and not result.get("created"):
+        raise HTTPException(422, result.get("reason") or "识别失败")
+    return result
 
 
 @router.get("/lessons/{lesson_id}/questions")

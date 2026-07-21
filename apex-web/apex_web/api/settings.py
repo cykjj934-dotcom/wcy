@@ -36,7 +36,7 @@ def _looks_like_secret(value: str) -> bool:
 # 于是瀑布链拿这个"Key"去请求 DeepSeek，必然 401，而界面上只显示一个
 # 看着挺像回事的掩码 deep***lash，排查起来毫无线索。
 _MODEL_LOOKALIKE = re.compile(
-    r"^(glm|deepseek|gemini|qwen|gpt|claude|moonshot|doubao|ernie)[-.\w]*$",
+    r"^(glm|deepseek|gemini|qwen|gpt|claude|moonshot|kimi|doubao|ernie)[-.\w]*$",
     re.IGNORECASE)
 
 
@@ -51,15 +51,51 @@ from .models import SettingsUpdate
 
 router = APIRouter(prefix="/settings", tags=["settings"])
 
-# 供应商选项（前端下拉直接用；custom 需手填 base_url 与模型名）。
-# v7.1 收敛：只留瀑布链在用的三家 + 自定义逃生门。dashscope/siliconflow
-# 从未进过默认链路，留在下拉里只会引导用户配出一条没人测过的路径。
-_PROVIDERS = [
-    {"id": "zhipu", "name": "智谱 GLM（推荐·免费）", "hint": "glm-4.7-flash 永久免费；glm-4v-flash 视觉免费"},
-    {"id": "deepseek", "name": "DeepSeek", "hint": "V4-Flash ≈¥1/M 输入；V4-Pro 压轴档"},
-    {"id": "gemini", "name": "Google Gemini", "hint": "gemini-2.5-pro 证明兜底档"},
-    {"id": "custom", "name": "自定义（OpenAI 兼容）", "hint": "需填 base_url 与模型名"},
+# 供应商展示信息（名称 / 提示语）。**能力事实（有无视觉）不在这里定义**，
+# 由 cockpit._API_PRESET_MODELS 派生（见 _providers）——两处各存一份清单
+# 正是"DeepSeek 被列进视觉供应商"这类错误的来源：选了它视觉永远未就绪。
+# 本清单的 id 集合与 cockpit 注册表必须一致，有测试锁住。
+_PROVIDER_META = [
+    {"id": "agnes", "name": "Agnes AI（默认·免费）",
+     "hint": "agnes-2.0-flash 免费，文本+视觉同模型双可用。实测响应延迟 10-45秒不等"
+             "（免费层疑似排队，波动较大）——异步批量任务（补答案/标注/出题）不受影响，"
+             "但用于练习页即时判题/AI对话时会有明显等待感。"
+             "Key 在 apihub.agnes-ai.com 注册"},
+    {"id": "zhipu", "name": "智谱 GLM（免费后备）",
+     "hint": "glm-4.7-flash 永久免费（AIME 91.6，数学够强）+ glm-4.6v-flash 视觉免费。"
+             "免费档限 1 并发，单老师/试点够用；多学生并发建议换 qwen/豆包。"
+             "Key 在 bigmodel.cn 注册即得"},
+    {"id": "qwen", "name": "通义千问（阿里云百炼·最便宜付费）",
+     "hint": "qwen3.5-flash ¥0.2 输入 / ¥2 输出，1M 上下文，另有百万 token 免费额度。"
+             "Key 在 bailian.console.aliyun.com 申请"},
+    {"id": "doubao", "name": "豆包（火山方舟·最便宜付费）",
+     "hint": "doubao-seed-2-0-mini ¥0.2 输入 / ¥2 输出，缓存命中 ¥0.04。"
+             "Key 在 console.volcengine.com/ark 申请"},
+    {"id": "deepseek", "name": "DeepSeek",
+     "hint": "V4-Flash ¥1/¥2，数学强；**每日 9-12 点、14-18 点单价翻倍**（峰谷定价），"
+             "批量任务排到夜间可省一半。V4-Pro 约贵 5 倍，高中数学用不上。不提供视觉模型"},
+    {"id": "gemini", "name": "Google Gemini",
+     "hint": "gemini-2.5-pro 证明兜底档（境外，需自备网络）"},
+    {"id": "custom", "name": "自定义（OpenAI 兼容）",
+     "hint": "需填 base_url 与模型名"},
 ]
+
+
+def _providers() -> list[dict[str, Any]]:
+    """供应商清单（vision 标志由 cockpit 预设表派生，绝不手写第二份）。"""
+    from ..core.cockpit import AIRouter
+    capable = AIRouter.vision_capable_providers()
+    out = []
+    for p in _PROVIDER_META:
+        has_vision = p["id"] in capable
+        out.append({**p, "vision": has_vision,
+                    "name": p["name"] if has_vision else f"{p['name']}（无视觉）"})
+    return out
+
+
+def _vision_providers() -> set[str]:
+    from ..core.cockpit import AIRouter
+    return set(AIRouter.vision_capable_providers())
 
 
 def _mask(secret: str) -> str:
@@ -102,10 +138,12 @@ def get_settings() -> dict[str, Any]:
             # 瀑布链可选副供应商 Key（补上后压轴/证明档自动启用）
             "deepseek_api_key_masked": _mask(getattr(cfg, "deepseek_api_key", "")),
             "gemini_api_key_masked": _mask(getattr(cfg, "gemini_api_key", "")),
+            "qwen_api_key_masked": _mask(getattr(cfg, "qwen_api_key", "")),
+            "doubao_api_key_masked": _mask(getattr(cfg, "doubao_api_key", "")),
             "vision_provider": getattr(cfg, "vision_provider", ""),
             "vision_api_key_masked": _mask(getattr(cfg, "vision_api_key", "")),
             "vision_model": getattr(cfg, "vision_model", ""),
-            "providers": _PROVIDERS,
+            "providers": _providers(),
         }
     return payload
 
@@ -148,7 +186,7 @@ def update_settings(req: SettingsUpdate) -> dict[str, Any]:
         server_hot["api_enabled"] = bool(req.api_enabled)
     if req.api_provider is not None:
         provider = req.api_provider.strip()
-        if provider in {p["id"] for p in _PROVIDERS}:
+        if provider in {p["id"] for p in _PROVIDER_META}:
             server_hot["api_provider"] = provider
         else:
             errors.append(f"未知供应商：{provider}")
@@ -169,10 +207,17 @@ def update_settings(req: SettingsUpdate) -> dict[str, Any]:
     if req.api_monthly_budget is not None:
         server_hot["api_monthly_budget"] = max(0.0, float(req.api_monthly_budget))
     if req.vision_provider is not None:
-        server_hot["vision_provider"] = req.vision_provider.strip()
+        _vp = req.vision_provider.strip()
+        # 视觉供应商门禁：只放行真有视觉模型的供应商（空串 = 跟随主供应商）。
+        # DeepSeek 等无视觉供应商在这里硬拒，杜绝"配了视觉却永远未就绪"。
+        if _vp and _vp not in _vision_providers():
+            errors.append(f"「{_vp}」不提供视觉模型，视觉供应商请选智谱 / Kimi / Gemini")
+        else:
+            server_hot["vision_provider"] = _vp
 
     wants_key_update = (req.api_key is not None or req.vision_api_key is not None
-                        or req.deepseek_api_key is not None or req.gemini_api_key is not None)
+                        or req.deepseek_api_key is not None or req.gemini_api_key is not None
+                        or req.qwen_api_key is not None or req.doubao_api_key is not None)
     if server_hot or wants_key_update:
         if not is_admin:
             errors.append("AI 引擎为服务器设置，仅管理员可修改")
@@ -185,10 +230,15 @@ def update_settings(req: SettingsUpdate) -> dict[str, Any]:
                     errors.append(f"保存 AI 设置失败：{exc}")
             # Key 走加密通道；空串 = 清除
             _KEY_LABELS = {"api": "API Key", "vision": "视觉 Key",
-                           "deepseek": "DeepSeek Key", "gemini": "Gemini Key"}
+                           "deepseek": "DeepSeek Key", "gemini": "Gemini Key",
+                           "qwen": "通义千问 Key", "doubao": "豆包 Key",
+                           "agnes": "Agnes Key"}
             for _kind, _val in (("api", req.api_key), ("vision", req.vision_api_key),
                                 ("deepseek", req.deepseek_api_key),
-                                ("gemini", req.gemini_api_key)):
+                                ("gemini", req.gemini_api_key),
+                                ("qwen", req.qwen_api_key),
+                                ("doubao", req.doubao_api_key),
+                                ("agnes", req.agnes_api_key)):
                 if _val is None:
                     continue
                 _clean = _val.strip()

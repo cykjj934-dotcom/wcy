@@ -174,6 +174,8 @@ function renderReportBody(el, report, trend) {
 
   el.innerHTML = [profileHtml, overviewHtml, trendHtml, weakHtml, errorsHtml, changesHtml, focusHtml]
     .filter(Boolean).map(h => `<div class="section">${h}</div>`).join('');
+  // 知识点名/AI 错因分析/方法论建议里都可能出现 LaTeX——统一走 KaTeX
+  setTimeout(() => renderMath(el), 80);
 }
 
 function _reportLevelColor(level) {

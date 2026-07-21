@@ -114,6 +114,12 @@ def import_paper(
         answer = str(q.get("answer") or "").strip()
         if not content or not answer:
             raise ValueError(f"第 {i} 题缺少 content 或 answer")
+        # 实测抓到过两道题干是字面量"填空题题干"/"题干（支持 $LaTeX$）"的占位符
+        # 混进了真实题库（source=exam_import，零学生作答但挂着真实分类展示给
+        # 所有人）——原校验只查非空，5 个字的占位符轻松通过。真实高中数学题
+        # 干不可能短于 10 字符，这里拦住这类显然不是真题的内容。
+        if len(content) < 10:
+            raise ValueError(f"第 {i} 题题干过短（{content!r}），疑似占位符文本，请检查")
         qtype = str(q.get("question_type") or "fill").strip()
         if qtype not in ("fill", "single_choice", "multi_choice", "solution"):
             raise ValueError(f"第 {i} 题题型非法：{qtype}")

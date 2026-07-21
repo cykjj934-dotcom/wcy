@@ -163,15 +163,27 @@ function render_settings() {
           <label style="font-size:.72rem;color:var(--text-dim)">瀑布链副供应商 Key（可选 · 云原生首选环境变量注入）</label>
           <div class="grid grid-2" style="gap:1rem;margin-top:.4rem">
             <div>
-              <label style="font-size:.66rem;color:var(--text-muted)">DeepSeek Key（压轴档 V4-Pro / 兜底 V4-Flash）</label>
+              <label style="font-size:.66rem;color:var(--text-muted)">Agnes Key（免费主力 · apihub.agnes-ai.com）</label>
+              <input id="s-agnes-key" type="password" class="mt-2" style="width:100%" placeholder="未设置" autocomplete="off">
+            </div>
+            <div>
+              <label style="font-size:.66rem;color:var(--text-muted)">DeepSeek Key（压轴档 V4-Flash / 兜底）</label>
               <input id="s-deepseek-key" type="password" class="mt-2" style="width:100%" placeholder="未设置" autocomplete="off">
             </div>
             <div>
               <label style="font-size:.66rem;color:var(--text-muted)">Gemini Key（证明档 Gemini-2.5-Pro）</label>
               <input id="s-gemini-key" type="password" class="mt-2" style="width:100%" placeholder="未设置" autocomplete="off">
             </div>
+            <div>
+              <label style="font-size:.66rem;color:var(--text-muted)">通义千问 Key（阿里云百炼 · ¥0.2/¥2 最便宜档）</label>
+              <input id="s-qwen-key" type="password" class="mt-2" style="width:100%" placeholder="未设置" autocomplete="off">
+            </div>
+            <div>
+              <label style="font-size:.66rem;color:var(--text-muted)">豆包 Key（火山方舟 · ¥0.2/¥2 最便宜档）</label>
+              <input id="s-doubao-key" type="password" class="mt-2" style="width:100%" placeholder="未设置" autocomplete="off">
+            </div>
           </div>
-          <p style="font-size:.62rem;color:var(--text-muted);margin-top:.4rem">只填智谱 GLM Key（免费）即全链路可用；补上副 Key 后压轴题/证明题自动升级更强模型。</p>
+          <p style="font-size:.62rem;color:var(--text-muted);margin-top:.4rem">Agnes 免费（agnes-2.0-flash，视觉同模型）作为默认主力；实测延迟 10-45s 浮动，即时对话/判题会等待感明显，批量任务不受影响。补上副 Key 后压轴题/证明题自动升级更强模型。</p>
         </div>
         <div style="margin-top:.9rem;display:flex;gap:.6rem;align-items:center;flex-wrap:wrap">
           <button class="btn btn-ghost btn-sm" onclick="testAiConnection()">测试 API 连接</button>
@@ -274,7 +286,9 @@ async function loadBrandingSettings() {
     if ($('s-brand-tagline')) $('s-brand-tagline').value = b.tagline === '数学满分系统' ? '' : (b.tagline || '');
     if ($('s-brand-exam-name')) $('s-brand-exam-name').value = b.exam_name === '高考' ? '' : (b.exam_name || '');
     if ($('s-brand-exam-date')) $('s-brand-exam-date').value = b.exam_date || '';
-  } catch (e) {}
+  } catch (e) {
+    // 品牌设置加载失败：保留表单默认值，用户点保存即覆盖
+  }
 }
 
 async function saveBranding() {
@@ -342,8 +356,10 @@ async function load_settings() {
     provSel.value = ac.api_provider || 'zhipu';
     S._providerHints = Object.fromEntries((ac.providers || []).map(p => [p.id, p.hint || '']));
     const visSel = $('s-vision-provider');
+    // 只列真有视觉模型的供应商（后端 vision 标志）——DeepSeek 没有视觉，
+    // 以前列进来就是一条死路：选了它视觉功能永远"未配置"
     visSel.innerHTML = '<option value="">跟随主供应商</option>' + (ac.providers || [])
-      .filter(p => p.id !== 'custom')
+      .filter(p => p.id !== 'custom' && p.vision !== false)
       .map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('');
     visSel.value = ac.vision_provider || '';
     $('s-api-key').placeholder = ac.api_key_masked || '未设置';
@@ -357,6 +373,8 @@ async function load_settings() {
     $('s-api-budget').value = ac.api_monthly_budget != null ? ac.api_monthly_budget : 200;
     if ($('s-deepseek-key')) { $('s-deepseek-key').placeholder = ac.deepseek_api_key_masked || '未设置'; $('s-deepseek-key').value = ''; }
     if ($('s-gemini-key')) { $('s-gemini-key').placeholder = ac.gemini_api_key_masked || '未设置'; $('s-gemini-key').value = ''; }
+    if ($('s-qwen-key')) { $('s-qwen-key').placeholder = ac.qwen_api_key_masked || '未设置'; $('s-qwen-key').value = ''; }
+    if ($('s-doubao-key')) { $('s-doubao-key').placeholder = ac.doubao_api_key_masked || '未设置'; $('s-doubao-key').value = ''; }
     onProviderChange();
   }
 
@@ -368,11 +386,30 @@ async function load_settings() {
     es.innerHTML = apiReady
       ? `<span style="color:var(--emerald)">${esc(s.engine || '云端 API')}</span>`
       : `<span style="color:var(--rose)">${esc(s.engine || '未配置')}</span>`;
+    // 稳定英文键契约（strong/fast/proof/vision/ollama）——中文标签只在页面模板里，
+    // 后端绝不再用自然语言短语当键名（历史上两侧措辞各自演化，键全对不上）
     const routing = s.routing || {};
-    $('s-slot-strong').textContent = routing['出题/压轴/证明（strong）'] || '—';
-    $('s-slot-fast').textContent = routing['日常判题/讲解/导入（fast）'] || '—';
-    $('s-slot-vision').textContent = routing['视觉（拍照/OCR）'] || '未配置';
-    if ($('s-slot-proof')) $('s-slot-proof').textContent = routing['证明兜底'] || '未配置（可选）';
+    $('s-slot-strong').textContent = routing.strong || '—';
+    $('s-slot-fast').textContent = routing.fast || '—';
+    // 视觉未就绪时把**具体原因**摆出来（如"DeepSeek 不提供视觉模型"），
+    // 光显示"未配置"会让人以为是 Key 没填，反复重填也永远好不了
+    $('s-slot-vision').textContent = routing.vision || ((s.api && s.api.vision_reason) || '未配置');
+    // 供应商健康探针快照（cron 每 5 分钟写入）——全挂时必须显眼，
+    // 此前供应商全部不可用时界面毫无提示，学生一直交白卷才被发现
+    const hp = s.ai_health;
+    if (hp && es) {
+      if (hp.all_down) {
+        es.innerHTML = `<span style="color:var(--rose)">🚨 所有 AI 供应商不可用（探测于 ${esc(hp.checked_at)}）——判题已降级为规则引擎/学生自评</span>`;
+      } else if (Object.values(hp.providers || {}).some(p => p.alarm)) {
+        const bad = Object.entries(hp.providers).filter(([, p]) => p.alarm).map(([k]) => k);
+        es.innerHTML += `<span style="color:var(--amber);font-size:.72rem;margin-left:.5rem">⚠ ${esc(bad.join('、'))} 连续探测失败</span>`;
+      }
+    }
+    if (s.api && s.api.peak_multiplier > 1) {
+      const el = $('s-slot-fast');
+      if (el) el.textContent += `　⚠ 当前为高峰时段，单价 ×${s.api.peak_multiplier}（批量任务建议排到夜间）`;
+    }
+    if ($('s-slot-proof')) $('s-slot-proof').textContent = routing.proof || '未配置（可选）';
   }
 
   const cache = s.cache || {};
@@ -401,7 +438,14 @@ function onProviderChange() {
   const hints = S._providerHints || {};
   if ($('s-provider-hint')) $('s-provider-hint').textContent = hints[provider] || '';
   if ($('s-base-url-row')) {
-    $('s-base-url-row').style.display = (provider === 'custom' || provider === 'siliconflow') ? '' : 'none';
+    $('s-base-url-row').style.display = provider === 'custom' ? '' : 'none';
+  }
+  // "跟随主供应商"对无视觉的主供应商（DeepSeek）是死路——当场说清，不留暗坑
+  const visSel = $('s-vision-provider');
+  if (visSel && visSel.options.length) {
+    visSel.options[0].textContent = provider === 'deepseek'
+      ? '跟随主供应商（DeepSeek 无视觉，请单独选一家）'
+      : '跟随主供应商';
   }
 }
 
@@ -446,6 +490,10 @@ async function saveSettings() {
     if (dkey) payload.deepseek_api_key = dkey.toLowerCase() === 'clear' ? '' : dkey;
     const gkey = ($('s-gemini-key') && $('s-gemini-key').value.trim()) || '';
     if (gkey) payload.gemini_api_key = gkey.toLowerCase() === 'clear' ? '' : gkey;
+    const qkey = ($('s-qwen-key') && $('s-qwen-key').value.trim()) || '';
+    if (qkey) payload.qwen_api_key = qkey.toLowerCase() === 'clear' ? '' : qkey;
+    const bkey = ($('s-doubao-key') && $('s-doubao-key').value.trim()) || '';
+    if (bkey) payload.doubao_api_key = bkey.toLowerCase() === 'clear' ? '' : bkey;
   }
 
   try {
@@ -572,20 +620,10 @@ function mkbUpdatePreview(targetId) {
 }
 
 // 自动为页面所有 textarea 附加符号键盘
-function attachMathKeyboards() {
-  document.querySelectorAll('textarea[data-math-kb]').forEach(ta => {
-    const key = ta.dataset.mathKb;
-    if (!document.querySelector(`.math-kb[data-target="${key}"]`)) {
-      const kb = createMathKeyboard(key);
-      ta.parentNode.insertBefore(kb, ta.nextSibling);
-      ta.addEventListener('input', () => mkbUpdatePreview(key));
-      whenMathReady(() => renderMath(kb));
-    }
-  });
-}
+// attachMathKeyboards 的规范实现在 app.js（与注入样式同处）；此处的
+// 重复定义已删——跨文件顶层同名函数会被后加载者静默覆盖，是历史事故源。
+// createMathKeyboard/mkbUpdatePreview 等键盘内核仍在本文件，供 app.js 调用。
 
-// ═══════════════════════════════════════════════════════════════
-// 速练三模块
-// ═══════════════════════════════════════════════════════════════
-let _drillState = { qs:[], idx:0, answers:{}, times:{}, startMs:0, questionStart:0, level:'basic' };
+// （速练状态 _drillState 已归位到 speed_drill.js——状态与逻辑同文件，
+//  不再跨文件全局耦合。）
 

@@ -6,3 +6,5 @@ __pycache__/
 *.pyc
 .DS_Store
 apex_web.egg-info/
+node_modules/
+reports/

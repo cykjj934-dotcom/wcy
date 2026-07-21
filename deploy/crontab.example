@@ -1,0 +1,41 @@
+# Apex 自动化运维任务表
+# 安装：crontab deploy/crontab.example  （先把 APEX_HOME 改成实际路径）
+#
+# 设计说明：
+#   · 所有任务都幂等、可重复执行，中断后下次自动补上，不需要人工介入
+#   · 耗费 API 额度的任务（知识点标注）排在**夜间低谷**——部分供应商
+#     实行峰谷定价，白天 9-12、14-18 点单价翻倍，夜里跑直接省一半
+#   · 每个任务都写日志，失败不会静默
+
+APEX_HOME=/opt/apex
+PY=/opt/apex/.venv/bin/python
+LOGS=/opt/apex/.apex-data/logs
+
+# ── 每 5 分钟：AI 供应商健康探针 ────────────────────────────────
+# 产出 .apex-data/ai_health.json，全挂时退出码 2（可接监控告警）
+*/5 * * * * cd $APEX_HOME && $PY scripts/ai_health_check.py --quiet >> $LOGS/ai_health.log 2>&1
+
+# ── 每 30 分钟：数据库在线热备 ──────────────────────────────────
+# SQLite Online Backup API，学生做题时也能安全备份；自带完整性校验与恢复演练
+*/30 * * * * cd $APEX_HOME && $PY scripts/auto_backup.py --quiet >> $LOGS/backup.log 2>&1
+
+# ── 每日 02:30：知识点标注（增量补漏）──────────────────────────
+# 正常情况下新题入库即自动标注，这条是兜底：捞回因 AI 临时不可用而漏标的题
+30 2 * * * cd $APEX_HOME && $PY scripts/backfill_knowledge_points.py >> $LOGS/kp_tagging.log 2>&1
+
+# ── 每日 03:00：AI 补答案（增量补漏）────────────────────────────
+0 3 * * * cd $APEX_HOME && $PY -c "import sys;sys.path.insert(0,'apex-web');from apex_db import Database;from apex_web.core import answer_gen as a;db=Database('.apex-data/knowledge.db');[a.fill_answer(db,i['id'],i['content'],i['question_type'],i['options']) for i in a.missing_answer_questions(db)]" >> $LOGS/answer_gen.log 2>&1
+
+# ── 每日 03:30：质量门禁（全量测试 + 判题准确率评测）────────────
+# 结果写 reports/quality.json，自动回流审计文档
+30 3 * * * cd $APEX_HOME && $PY scripts/run_quality_gate.py --no-gate >> $LOGS/quality.log 2>&1
+
+# ── 每日 04:00：前端类型检查（棘轮，只许降不许升）──────────────
+0 4 * * * cd $APEX_HOME && $PY scripts/check_frontend_types.py >> $LOGS/tscheck.log 2>&1
+
+# ── 每日 06:00：审计文档重新生成 ────────────────────────────────
+# 所有数据实时 introspect，生成即等于当刻真实状态
+0 6 * * * cd $APEX_HOME && $PY scripts/gen_audit_doc.py >> $LOGS/audit_doc.log 2>&1
+
+# ── 每周日 05:00：日志轮转（保留 30 天）────────────────────────
+0 5 * * 0 find $LOGS -name "*.log" -mtime +30 -delete

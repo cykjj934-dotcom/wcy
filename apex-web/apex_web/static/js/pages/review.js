@@ -18,6 +18,24 @@ async function load_review() {
     return;
   }
   if (S.page !== 'review' || !$('r-list')) return;
+  // 首轮访问无历史数据的学生没有任何到期题——FSRS 排程依赖作答记录，
+  // 全新账号的复习列表恒为空是功能而非 bug。但要把原因说清楚并提供行动入口，
+  // 不然就是"点了复习什么都没发生"的沉默态。
+  if (!items.length) {
+    $('r-list').innerHTML = `
+      <div class="card text-center" style="padding:2.5rem 2rem">
+        <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" style="margin:0 auto .75rem;display:block;opacity:.3">
+          <circle cx="12" cy="12" r="9"/><path d="M12 8v4l3 3"/>
+        </svg>
+        <div style="font-size:.88rem;color:var(--text)">还没有到期复习题</div>
+        <div style="font-size:.72rem;color:var(--text-muted);margin:.35rem 0 1rem;line-height:1.6">
+          系统按记忆曲线安排复习——做过的题会在最适合的时间回来找你。<br>
+          先去练习或做模拟卷，每做一道题就会产生一条复习任务。
+        </div>
+        <button class="btn btn-primary btn-sm" onclick="nav('practice')">去练习 →</button>
+      </div>`;
+    return;
+  }
   $('r-list').innerHTML = items.length
     ? items.map(r => {
         // 间隔透明化：这道题为什么今天出现（对标 Anki）

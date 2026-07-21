@@ -147,7 +147,7 @@ async function startPaper(pid) {
 }
 
 async function deletePaper(pid) {
-  if (!confirm('确定删除这份试卷？（题目本身保留在题库）')) return;
+  if (!await confirmDialog('确定删除这份试卷？（题目本身保留在题库）', { danger: true })) return;
   try {
     await api(`/exam/papers/${pid}`, { method: 'DELETE' });
     showToast('已删除');
@@ -219,6 +219,9 @@ async function generateExam() {
   } catch(e) { showToast('组卷失败: '+e.message, 'error'); }
 }
 
+let _exam = null;             // 当前考试会话数据（开考后由 renderExamBody 写入）
+let _examStartMs = 0;         // 开考时刻（Date.now()），算用时
+let _examTimerIntvl = null;   // 倒计时定时器句柄
 let _examChoice = {};   // { qid: Set(选中字母) }，交卷时统一收集
 let _examQOrder = [];   // 题号顺序 [qid, ...]（答题卡用）
 let _examMarks = new Set();  // 已标记题（答题卡黄点）
@@ -402,7 +405,7 @@ async function submitExam() {
       const parts = [];
       if (undone) parts.push(`${undone} 题未作答`);
       if (marked) parts.push(`${marked} 题已标记`);
-      if (!confirm(`${parts.join('，')}。确定现在交卷吗？`)) return;
+      if (!await confirmDialog(`${parts.join('，')}。确定现在交卷吗？`)) return;
     }
   }
   clearInterval(_examTimerIntvl);
@@ -420,6 +423,7 @@ async function submitExam() {
     const res = await api('/exam/submit', { method:'POST', body: JSON.stringify({ exam_id: _exam.exam_id, answers, time_used: timeUsed }) });
     $('exam-body').classList.add('hidden');
     renderExamResult(res);
+    load_dashboard();   // 侧栏今日 XP / 待办计数实时同步（整卷做完变化最大）
   } catch(e) { showToast('提交失败: '+e.message, 'error'); }
 }
 

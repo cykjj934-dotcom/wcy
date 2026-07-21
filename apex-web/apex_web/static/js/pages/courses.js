@@ -152,7 +152,7 @@ async function renameCourse(courseId) {
 }
 
 async function deleteCourse(courseId) {
-  if (!confirm('确定删除整门课程？所有课时视频和课后题配置都会被删除，不可恢复。')) return;
+  if (!await confirmDialog('确定删除整门课程？所有课时视频和课后题配置都会被删除，不可恢复。', { danger: true })) return;
   try {
     await api(`/courses/${courseId}`, { method: 'DELETE' });
     showToast('课程已删除');
@@ -199,7 +199,7 @@ async function renameLesson(lessonId) {
 }
 
 async function deleteLesson(lessonId, courseId) {
-  if (!confirm('确定删除这节课？视频文件会一并删除。')) return;
+  if (!await confirmDialog('确定删除这节课？视频文件会一并删除。', { danger: true })) return;
   try {
     await api(`/courses/lessons/${lessonId}`, { method: 'DELETE' });
     showToast('已删除');
@@ -364,20 +364,53 @@ async function loadLessonNotes(lessonId) {
     body.innerHTML = `<div style="font-size:.75rem;color:var(--text-muted)">${isAdmin() ? '还没传笔记。把这节课的板书/讲义拍照或导出 PDF 传上来，学生看完课直接翻。' : '老师还没有上传这节课的笔记'}</div>`;
     return;
   }
+  const genBtn = n => isAdmin() ? html`<button class="btn btn-ghost btn-sm" id="note-gen-${n.id}" onclick="generateHomeworkFromNote(${n.id},${lessonId})" title="OCR 识别笔记里的题目，自动出题并挂到本课时作业——不用再手动开选题器逐题选">🤖 从笔记出题</button>` : '';
   body.innerHTML = notes.map(n => n.is_pdf ? html`
-    <div class="flex items-center gap-2" style="padding:.5rem 0;border-bottom:1px solid var(--border)">
-      <span style="font-size:1.2rem"></span>
-      <a href="/api/courses/notes/${n.id}/file" target="_blank" style="flex:1;font-size:.8rem;color:var(--blue);text-decoration:none">${esc(n.orig_name || '课堂笔记.pdf')}</a>
-      <span style="font-size:.65rem;color:var(--text-muted)">${Math.max(1, Math.round(n.size / 1024))}KB</span>
-      ${isAdmin() ? html`<button class="btn btn-ghost btn-sm" style="color:var(--error)" onclick="deleteLessonNote(${n.id},${lessonId})">删除</button>` : ''}
-    </div>` : html`
     <div style="padding:.5rem 0;border-bottom:1px solid var(--border)">
-      <div class="flex items-center gap-2" style="margin-bottom:.4rem">
-        <span style="flex:1;font-size:.72rem;color:var(--text-muted)">${esc(n.orig_name || '笔记图片')}</span>
+      <div class="flex items-center gap-2">
+        <span style="font-size:1.2rem"></span>
+        <a href="/api/courses/notes/${n.id}/file" target="_blank" style="flex:1;font-size:.8rem;color:var(--blue);text-decoration:none">${esc(n.orig_name || '课堂笔记.pdf')}</a>
+        <span style="font-size:.65rem;color:var(--text-muted)">${Math.max(1, Math.round(n.size / 1024))}KB</span>
+        ${genBtn(n)}
         ${isAdmin() ? html`<button class="btn btn-ghost btn-sm" style="color:var(--error)" onclick="deleteLessonNote(${n.id},${lessonId})">删除</button>` : ''}
       </div>
+      <div id="note-gen-result-${n.id}"></div>
+    </div>` : html`
+    <div style="padding:.5rem 0;border-bottom:1px solid var(--border)">
+      <div class="flex items-center gap-2 flex-wrap" style="margin-bottom:.4rem">
+        <span style="flex:1;font-size:.72rem;color:var(--text-muted)">${esc(n.orig_name || '笔记图片')}</span>
+        ${genBtn(n)}
+        ${isAdmin() ? html`<button class="btn btn-ghost btn-sm" style="color:var(--error)" onclick="deleteLessonNote(${n.id},${lessonId})">删除</button>` : ''}
+      </div>
+      <div id="note-gen-result-${n.id}"></div>
       <img src="/api/courses/notes/${n.id}/file" loading="lazy" style="max-width:100%;border-radius:8px;border:1px solid var(--border);cursor:zoom-in" onclick="window.open('/api/courses/notes/${n.id}/file','_blank')">
     </div>`).join('');
+}
+
+// AI 从笔记 OCR 出题，自动挂到本课时作业——教师不用再手动开选题器逐题选。
+async function generateHomeworkFromNote(noteId, lessonId) {
+  const btn = $(`note-gen-${noteId}`);
+  const resultEl = $(`note-gen-result-${noteId}`);
+  if (!await confirmDialog('识别这份笔记里的题目并自动出题，直接挂到本课时的课后作业（不影响已手动选的题）。\n笔记里没写答案的题会由 AI 解题补全；识别耗时 10~60 秒不等。\n现在开始？')) return;
+  if (btn) { btn.disabled = true; btn.textContent = '识别中…'; }
+  if (resultEl) resultEl.innerHTML = `<div style="font-size:.68rem;color:var(--text-muted);margin-top:.3rem"><span class="spinner" style="display:inline-block;width:10px;height:10px;vertical-align:-1px;margin-right:.3rem"></span>正在识别笔记内容…</div>`;
+  let r;
+  try {
+    r = await api(`/courses/lessons/${lessonId}/notes/${noteId}/generate-homework`, { method: 'POST' });
+  } catch (e) {
+    if (resultEl) resultEl.innerHTML = `<div style="font-size:.68rem;color:var(--rose);margin-top:.3rem">识别失败：${esc(e.message)}</div>`;
+    if (btn) { btn.disabled = false; btn.textContent = '🤖 从笔记出题'; }
+    return;
+  }
+  if (btn) { btn.disabled = false; btn.textContent = '🤖 从笔记出题'; }
+  if (resultEl) {
+    let msg = `已识别 ${r.created} 题，追加挂到本课时作业`;
+    if (r.answers_pending) msg += `（${r.answers_pending} 题笔记未写答案，AI 正在后台补全）`;
+    if (r.skipped) msg += `，跳过 ${r.skipped} 题（题库已有相同题）`;
+    resultEl.innerHTML = `<div style="font-size:.68rem;color:var(--emerald);margin-top:.3rem">✓ ${esc(msg)}</div>`;
+  }
+  showToast(`从笔记识别出 ${r.created} 题，已加入课后作业`, 'success');
+  loadLessonQuiz(lessonId);
 }
 
 async function uploadLessonNote(lessonId, input) {
@@ -396,7 +429,7 @@ async function uploadLessonNote(lessonId, input) {
 }
 
 async function deleteLessonNote(noteId, lessonId) {
-  if (!confirm('删除这份笔记？')) return;
+  if (!await confirmDialog('删除这份笔记？', { danger: true })) return;
   try {
     await api(`/courses/notes/${noteId}`, { method: 'DELETE' });
     loadLessonNotes(lessonId);
@@ -455,7 +488,7 @@ async function postComment(lessonId) {
 }
 
 async function removeComment(commentId, lessonId) {
-  if (!confirm('删除这条留言？')) return;
+  if (!await confirmDialog('删除这条留言？', { danger: true })) return;
   try {
     await api(`/courses/comments/${commentId}`, { method: 'DELETE' });
     loadComments(lessonId);
@@ -593,7 +626,9 @@ function exitQuiz() {
 
 async function openQuestionPicker(lessonId) {
   let attached = [];
-  try { attached = await api(`/courses/lessons/${lessonId}/questions`); } catch (e) {}
+  try { attached = await api(`/courses/lessons/${lessonId}/questions`); } catch (e) {
+    showToast('课后题列表加载失败: ' + (e.message||'网络错误'), 'error');
+  }
   S._picker = { lessonId, selected: new Set(attached.map(q => q.id)) };
   let overlay = $('qpicker-overlay');
   if (!overlay) {

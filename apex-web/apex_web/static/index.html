@@ -153,7 +153,7 @@
         <div id="su-name" style="font-size:.78rem;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">未登录</div>
         <div id="su-grade" style="font-size:.62rem;color:var(--text-muted)">—</div>
       </div>
-      <button class="btn btn-ghost btn-sm" onclick="doLogout()" title="退出登录" style="padding:.25rem .4rem;font-size:.7rem">⎋</button>
+      <button class="btn btn-ghost btn-sm" onclick="doLogout()" title="退出登录" aria-label="退出登录" style="padding:.25rem .4rem"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></svg></button>
     </div>
     <div class="xp-mini">
       <div class="xp-mini-row"><span>今日 XP</span><span id="mini-xp">0 / 100</span></div>
@@ -176,6 +176,10 @@
         <span id="badge-ollama" class="badge ollama">AI 引擎就绪</span>
         <span id="net-status" class="badge offline" style="display:none">离线</span>
       </div>
+      <button class="btn btn-ghost btn-sm" onclick="toggleTheme()" title="切换日间/夜间主题" aria-label="切换日间/夜间主题">
+        <svg id="theme-icon-moon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
+        <svg id="theme-icon-sun" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" style="display:none"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.9 4.9l1.4 1.4m11.4 11.4l1.4 1.4M2 12h2m16 0h2M4.9 19.1l1.4-1.4m11.4-11.4l1.4-1.4"/></svg>
+      </button>
       <button id="install-btn" class="btn btn-ghost btn-sm" style="display:none" onclick="installApp()" title="安装为桌面/手机应用">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3v12m0 0l-4-4m4 4l4-4M5 21h14"/></svg>
         安装
@@ -186,43 +190,7 @@
 </div>
 </div>
 
-<!-- D3：按需延迟加载，确保进入图谱页面时已就绪 -->
-<script>
-window._d3Loaded = false;
-window._d3Queue = [];
-function _loadD3(cb) {
-  if (window._d3Loaded) { cb(); return; }
-  window._d3Queue.push(cb);
-  if (window._d3Queue.length > 1) return; // 已在加载中
-  const s = document.createElement('script');
-  // 优先 jsDelivr，回退 unpkg，最终回退 cdnjs
-  const mirrors = [
-    '/static/vendor/d3.min.js',
-    'https://cdn.jsdelivr.net/npm/d3@7/dist/d3.min.js',
-    'https://unpkg.com/d3@7/dist/d3.min.js',
-    'https://cdnjs.cloudflare.com/ajax/libs/d3/7.8.5/d3.min.js'
-  ];
-  let idx = 0;
-  function tryNext() {
-    if (idx >= mirrors.length) {
-      console.error('D3 全部镜像加载失败');
-      window._d3Queue.forEach(fn => fn(new Error('D3 加载失败')));
-      window._d3Queue = [];
-      return;
-    }
-    const sc = document.createElement('script');
-    sc.src = mirrors[idx++];
-    sc.onload = () => {
-      window._d3Loaded = true;
-      window._d3Queue.forEach(fn => fn(null));
-      window._d3Queue = [];
-    };
-    sc.onerror = () => { document.head.removeChild(sc); tryNext(); };
-    document.head.appendChild(sc);
-  }
-  tryNext();
-}
-</script>
+<!-- （D3 延迟加载器已删：力导向关系图随 v8.2 图谱重构移除，全站无 D3 消费方） -->
 
 <!-- 安装为独立应用提示条 -->
 <div id="install-banner" class="install-banner" role="dialog" aria-label="安装应用">
@@ -248,14 +216,13 @@ function _loadD3(cb) {
 <script src="/static/js/pages/graph/index.js"></script>
 <script src="/static/js/pages/graph/mastery_tree.js"></script>
 <script src="/static/js/pages/graph/prereq.js"></script>
-<script src="/static/js/pages/graph/relation.js"></script>
-<script src="/static/js/pages/graph/detail.js"></script>
+<script src="/static/js/pages/graph/weak_actions.js"></script>
 <script src="/static/js/pages/report.js"></script>
 <script src="/static/js/pages/settings.js"></script>
 <script src="/static/js/pages/speed_drill.js"></script>
 <script src="/static/js/pages/mock_exam.js"></script>
 <script src="/static/js/pages/qbank.js"></script>
-<script src="/static/js/pages/family_tree.js"></script>
+
 <script src="/static/js/pages/courses.js"></script>
 <script src="/static/js/pages/admin_dashboard.js"></script>
 <script src="/static/js/pages/teacher_workspace.js"></script>

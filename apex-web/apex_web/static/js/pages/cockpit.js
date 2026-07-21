@@ -86,7 +86,10 @@ async function loadGuidedModePref() {
     if (cb) cb.checked = checked;
     const hint = $('c-guided-hint');
     if (hint) hint.classList.toggle('hidden', !checked);
-  } catch (e) {}
+  } catch (e) {
+    // 引导模式配置加载失败不影响对话功能——使用默认值
+    S.cockpitGuided = true;
+  }
 }
 
 async function loadCockpitTopics() {

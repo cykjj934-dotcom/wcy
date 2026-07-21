@@ -19,8 +19,8 @@ api_router = APIRouter(prefix="/api")
 # metrics_router      — 实时指标（FSRS 队列深度、连胜天数等）
 # report_router       — 报告导出（历史成绩曲线、模块掌握度）
 # mistakes_router     — 错题本（规则匹配过滤）
-# knowledge_graph_router — 知识图谱（networkx 拓扑计算）
-# steps_graph_router — 步骤图谱（步骤关系可视化）
+# knowledge_graph_router — 知识图谱（掌握总览/学习路径/补弱行动）
+# steps_graph_router — 分步解析
 # speed_drill_router — 速练抽题（SQL 随机抽样，无 AI 推理）
 # settings_router     — 用户配置读写
 # auth_router        — 认证鉴权

@@ -129,6 +129,9 @@ class SettingsUpdate(BaseModel):
     api_monthly_budget: float | None = None
     deepseek_api_key: str | None = None   # 瀑布链压轴档 Key
     gemini_api_key: str | None = None     # 瀑布链证明档 Key
+    qwen_api_key: str | None = None       # 通义千问（阿里云百炼）Key
+    doubao_api_key: str | None = None     # 豆包（火山方舟）Key
+    agnes_api_key: str | None = None       # Agnes AI Key（免费主力）
     vision_provider: str | None = None
     vision_api_key: str | None = None
     vision_model: str | None = None

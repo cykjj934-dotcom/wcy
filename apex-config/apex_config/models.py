@@ -48,7 +48,8 @@ HOT_UPDATABLE_FIELDS: frozenset[str] = frozenset(
 
 # 打印/序列化时需要脱敏的敏感字段。
 SENSITIVE_FIELDS: frozenset[str] = frozenset(
-    {"api_key", "vision_api_key", "deepseek_api_key", "gemini_api_key"}
+    {"api_key", "vision_api_key", "deepseek_api_key", "gemini_api_key",
+     "qwen_api_key", "doubao_api_key", "agnes_api_key"}
 )
 
 _DEFAULT_DATA_DIR = Path.home() / ".apex"
@@ -82,7 +83,7 @@ class AppConfig(BaseModel):
 
     # ---- 云端 API 引擎（v8.0：CPU Ollama + API 混合）----
     api_enabled: bool = True                 # 总开关：关闭则永不调用外部 API
-    api_provider: str = "zhipu"              # 主供应商 zhipu（默认·免费）/ deepseek / gemini / dashscope / custom
+    api_provider: str = "agnes"              # 主供应商 agnes（默认·免费）/ zhipu / qwen / doubao / deepseek / gemini / custom
     api_key: str = ""                        # 主供应商 Key（密钥文件落盘，不进 config.json）
     api_base_url: str = ""                   # 留空用供应商预设；custom 供应商必填
     api_model: str = ""                      # strong 槽：压轴判改/出题；留空用供应商预设
@@ -93,6 +94,9 @@ class AppConfig(BaseModel):
     # 瀑布链副供应商 Key（可选；配上后压轴/证明档自动加入。云端首选环境变量注入）
     deepseek_api_key: str = ""               # 压轴档 DeepSeek-V4-Pro / 兜底 V4-Flash
     gemini_api_key: str = ""                 # 证明档 Gemini-2.5-Pro
+    qwen_api_key: str = ""                   # 通义千问（阿里云百炼）：最便宜付费档之一
+    doubao_api_key: str = ""                 # 豆包（火山方舟）：最便宜付费档之一
+    agnes_api_key: str = ""                  # Agnes AI：免费主力（agnes-2.0-flash 文本 + 视觉）
 
     # ---- 视觉模型（图片题识别；可独立配免费视觉档）----
     vision_provider: str = ""                # 留空 = 跟随 api_provider

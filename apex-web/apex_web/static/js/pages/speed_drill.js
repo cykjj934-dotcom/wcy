@@ -1,3 +1,6 @@
+// 速练全局状态（qs=题目 idx=当前题 answers/times/results 按题号存）
+let _drillState = { qs: [], idx: 0, answers: {}, times: {}, startMs: 0, questionStart: 0, level: 'basic' };
+
 function render_speed_drill() {
   $('content').innerHTML = html`
 <div style="max-width:860px;margin:0 auto">
@@ -191,5 +194,6 @@ function drillFinish() {
   <button class="btn btn-ghost btn-sm" onclick="nav('dashboard')" style="margin-left:.5rem">返回首页</button>
 </div>`;
   whenMathReady(() => renderMath($('drill-result')));
+  load_dashboard();   // 侧栏今日 XP / 待办计数实时同步（速练也计入当日进度）
 }
 

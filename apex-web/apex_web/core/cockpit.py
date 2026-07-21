@@ -356,70 +356,157 @@ class AIRouter:
 
     # 供应商 OpenAI 兼容端点(一套 httpx 客户端通吃)。
     # gemini 走 Google 的 OpenAI 兼容网关。custom 无预设,base_url 必须显式配。
+    # 注册表口径唯一（v8.3）：本表、_API_PRESET_MODELS、settings._PROVIDER_META
+    # 三处的供应商集合必须一致，有测试锁住。kimi 已移除（k2 ¥4/¥16 输出重口径下
+    # 太贵）；dashscope/siliconflow 幽灵表项已删。
+    #
+    # Agnes AI（2026-07 新增）：免费主力。免费额度 1000次/天/Key，断点续传 100并发，
+    # 支持视觉。Base URL: https://apihub.agnes-ai.com/v1（OpenAI 兼容）。
+    # 模型：GET /v1/models 实测真实清单为 agnes-1.5-flash / agnes-2.0-flash /
+    # agnes-video-v2.0 / agnes-image-2.0-flash / agnes-image-2.1-flash——
+    # 没有 2.5/2.6 系列（此前是臆造的型号名，未经验证就写进预设，属于典型
+    # "样子货"配置：界面看着能选，一发真实请求就 404。已用 GET /models 实测
+    # 校正。agnes-2.0-flash 经真实调用验证可对话（46s/次，延迟不稳定，
+    # 9.7~46s 区间浮动，判断是免费层排队）且接受 image_url 多模态输入。
     _API_DEFAULT_BASE_URLS = {
         "zhipu": "https://open.bigmodel.cn/api/paas/v4",
+        "agnes": "https://apihub.agnes-ai.com/v1",
+        "qwen": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+        "doubao": "https://ark.cn-beijing.volces.com/api/v3",
         "deepseek": "https://api.deepseek.com/v1",
         "gemini": "https://generativelanguage.googleapis.com/v1beta/openai",
-        "dashscope": "https://dashscope.aliyuncs.com/compatible-mode/v1",
-        "siliconflow": "https://api.siliconflow.cn/v1",
     }
-    # 各供应商三槽默认模型。deepseek-chat/reasoner 已停用,禁止再作默认。
-    # zhipu 默认取 glm-4.5-flash:实测 glm-4.7-flash 对免费账号恒返回 429
-    # (错误码 1302 速率限制),而 4.5-flash / 4-flash 同一 Key 正常放行。
+    # 各供应商三槽默认模型（2026-07 实价调研后重定，见 _API_PRICES 注释）。
+    #
+    # 选型依据：本应用实测**输出 token 是输入的约 2 倍**（判题/批改/出题都是
+    # 长输出），所以真实成本 ≈ 0.34×输入价 + 0.66×输出价，输出价才是主导项。
+    #
+    #   agnes    agnes-2.0-flash（实测存在，真实模型名，非估计），免费，
+    #            文本+视觉同模型双可用。实测延迟 9.7~46s 不稳定（免费层排队），
+    #            交互式判题/对话会感觉慢，但异步批量任务（补答案/标注/出题）
+    #            不受影响——本应用这些任务本就跑后台线程，用户不等待。
+    #   zhipu    glm-4.7-flash 永久免费（AIME 91.6），1 并发，后备免费档。
+    #   deepseek v4-flash ¥1/¥2（高峰翻倍），输出价低但无视觉。
     _API_PRESET_MODELS: dict[str, dict[str, str]] = {
-        "zhipu": {"strong": "glm-4.5-flash", "fast": "glm-4.5-flash", "vision": "glm-4.6v"},
-        "deepseek": {"strong": "deepseek-v4-pro", "fast": "deepseek-v4-flash", "vision": ""},
+        "agnes": {"strong": "agnes-2.0-flash", "fast": "agnes-2.0-flash",
+                  "vision": "agnes-2.0-flash"},
+        "zhipu": {"strong": "glm-4.7-flash", "fast": "glm-4.7-flash", "vision": "glm-4.6v-flash"},
+        "qwen": {"strong": "qwen3.5-flash", "fast": "qwen3.5-flash", "vision": "qwen3-vl-flash"},
+        "doubao": {"strong": "doubao-seed-2-0-mini-260215", "fast": "doubao-seed-2-0-mini-260215",
+                   "vision": "doubao-seed-2-0-lite-260215"},
+        "deepseek": {"strong": "deepseek-v4-flash", "fast": "deepseek-v4-flash", "vision": ""},
         "gemini": {"strong": "gemini-2.5-pro", "fast": "gemini-2.5-flash", "vision": "gemini-2.5-flash"},
-        "dashscope": {"strong": "qwen-plus", "fast": "qwen-flash", "vision": "qwen-vl-plus"},
-        "siliconflow": {"strong": "", "fast": "", "vision": ""},
     }
-    # 瀑布链默认模型(跨供应商,仅当对应 Key 存在才启用该档)。
-    _CHAIN_FLASH = ("deepseek", "deepseek-v4-flash")   # 兜底
-    _CHAIN_PRO = ("deepseek", "deepseek-v4-pro")       # 压轴
+    # 跨供应商兜底池（按本应用口径由便宜到贵排序，仅取有 Key 的档）。
+    #
+    # 这里必须是**一个池子而不是单一供应商**：主力撞 429 熔断时，同厂备用
+    # 模型与主力共享同一账号的限流，换供应商才是真逃生。写死成一家的话，
+    # 用户恰好没配那家 Key 就等于没有逃生路径——链会退回同厂模型继续挨限流。
+    _CHAIN_CHEAP: tuple[tuple[str, str], ...] = (
+        ("zhipu", "glm-4.7-flash"),                   # 免费，仅 1 并发
+        ("qwen", "qwen3.5-flash"),                    # ¥0.2 / ¥2
+        ("doubao", "doubao-seed-2-0-mini-260215"),    # ¥0.2 / ¥2
+        ("deepseek", "deepseek-v4-flash"),            # ¥1 / ¥2（高峰 ×2）
+    )
+    _CHAIN_PRO = ("deepseek", "deepseek-v4-flash")     # 压轴（¥1/¥2，不用 pro）
     _CHAIN_PROOF = ("gemini", "gemini-2.5-pro")        # 证明
+
+    def _cheap_chain(self, exclude_provider: str = "") -> list[tuple[str, str]]:
+        """可用的跨供应商兜底档（已按价格排序，排除主力所属供应商）。"""
+        return [(p, m) for p, m in self._CHAIN_CHEAP
+                if p != exclude_provider and self._provider_ready(p)]
     # 同供应商备用模型:主力被限流时的第一退路,**不需要任何额外 Key**。
     # 跨供应商那几档要求用户另外配 DeepSeek/Gemini 的 Key,只配了一家的用户
     # 会被 _provider_ready 全部过滤掉--链塌缩成单点,主力一 429 就彻底无路,
     # 表现为"明明配好了 API 却什么都生成不了"。免费档的常态恰恰是「某个模型
     # 被限流」而非「整个账号不可用」,换个同厂模型即可续命。
+    # 每家至少要有一个**与主力不同**的模型，否则只配一家 Key 的用户链会
+    # 塌缩成单点（alts 被"排除主力自身"过滤成空），主力一 429 就彻底无路。
+    # DeepSeek 全线只有 flash/pro 两款：pro 虽贵，但"贵着能用"永远优于"挂掉"，
+    # 只在主力失败后才轮到它。有测试逐供应商锁死不塌缩。
     _PROVIDER_FALLBACK_MODELS: dict[str, tuple[str, ...]] = {
-        "zhipu": ("glm-4.5-flash", "glm-4-flash"),
-        "deepseek": ("deepseek-v4-flash", "deepseek-chat"),
-        "gemini": ("gemini-2.5-flash",),
-        "dashscope": ("qwen-flash",),
+        "zhipu": ("glm-4-flash", "glm-z1-flash"),
+        "qwen": ("qwen-flash", "qwen-turbo"),
+        "doubao": ("doubao-seed-2-0-lite-260215", "doubao-seed-2-0-pro-260215"),
+        "deepseek": ("deepseek-v4-flash", "deepseek-v4-pro"),
+        "gemini": ("gemini-2.5-flash", "gemini-2.5-pro"),
+        "agnes": ("agnes-1.5-flash",),
     }
     # 成本:元 / 百万 token(输入, 输出),按「供应商+模型」精确计价。
     # 此前按主供应商一口价:瀑布链降级到 DeepSeek/Gemini 的调用会按主力
     # zhipu 的 ¥0 入账,预算护栏 _budget_exceeded 对付费档永不生效。
+    # 2026-07 官方价目实调（元/百万 token，输入/输出，非高峰）。DeepSeek 已
+    # 实行峰谷定价：每日 9:00-12:00 与 14:00-18:00（北京时间）单价翻倍，
+    # 由 _peak_multiplier 动态乘算——静态表按平时价填。
     _API_PRICES: dict[tuple[str, str], tuple[float, float]] = {
-        ("zhipu", "glm-4.7-flash"): (0.0, 0.0),      # 永久免费
-        ("zhipu", "glm-4.5-flash"): (0.0, 0.0),
+        # Agnes AI（免费，1000次/天，视觉同模型）
+        ("agnes", "agnes-2.0-flash"): (0.0, 0.0),
+        ("agnes", "agnes-1.5-flash"): (0.0, 0.0),   # 同厂回退，同为免费层
+        # 智谱免费档（永久免费，含免费视觉）
+        ("zhipu", "glm-4.7-flash"): (0.0, 0.0),
         ("zhipu", "glm-4-flash"): (0.0, 0.0),
         ("zhipu", "glm-z1-flash"): (0.0, 0.0),
         ("zhipu", "glm-4v-flash"): (0.0, 0.0),
-        ("zhipu", "glm-4.6v"): (0.0, 0.0),
-        ("deepseek", "deepseek-v4-flash"): (1.01, 2.02),
-        ("deepseek", "deepseek-v4-pro"): (4.0, 12.0),
-        ("deepseek", "deepseek-chat"): (1.01, 2.02),
-        ("deepseek", "deepseek-reasoner"): (4.0, 12.0),
+        ("zhipu", "glm-4.6v-flash"): (0.0, 0.0),
+        ("zhipu", "glm-4.6v"): (1.0, 3.0),
+        ("zhipu", "glm-4.7-flashx"): (0.5, 2.9),   # 付费同模型，有并发
+        # 通义千问（阿里云百炼）
+        ("qwen", "qwen3.5-flash"): (0.2, 2.0),
+        ("qwen", "qwen-flash"): (0.2, 2.0),
+        ("qwen", "qwen-turbo"): (0.3, 0.6),
+        ("qwen", "qwen3.5-plus"): (2.0, 8.0),
+        ("qwen", "qwen3-vl-flash"): (0.2, 2.0),
+        # 豆包（火山方舟，Seed 2.0 系列 ≤32k 档）
+        ("doubao", "doubao-seed-2-0-mini-260215"): (0.2, 2.0),
+        ("doubao", "doubao-seed-2-0-lite-260215"): (0.6, 3.6),
+        ("doubao", "doubao-seed-2-0-pro-260215"): (3.2, 16.0),
+        # DeepSeek（平时价；高峰 ×2）
+        ("deepseek", "deepseek-v4-flash"): (1.0, 2.0),
+        ("deepseek", "deepseek-v4-pro"): (3.0, 12.0),
+        # Gemini
         ("gemini", "gemini-2.5-flash"): (2.2, 8.8),
         ("gemini", "gemini-2.5-pro"): (8.0, 24.0),
     }
+    # 峰谷定价：仅 DeepSeek 实行。北京时间 9-12 点、14-18 点单价翻倍。
+    # 批量任务（AI 补答案 / 配图重生成 / 富化）排到夜间可直接省一半。
+    _PEAK_PROVIDERS = frozenset({"deepseek"})
+    _PEAK_HOURS = ((9, 12), (14, 18))
+    _PEAK_MULTIPLIER = 2.0
     # 供应商级兜底单价(未知模型时取该供应商的保守高价档)
     _API_PRICES_PER_M: dict[str, tuple[float, float]] = {
-        "zhipu": (0.0, 0.0),
-        "deepseek": (4.0, 12.0),
+        "zhipu": (1.0, 3.0),        # 未知 zhipu 模型按付费视觉档保守估
+        "agnes": (0.0, 0.0),        # 目前 Agnes 全系（含 image/video）均为免费层
+        "qwen": (2.0, 8.0),
+        "doubao": (3.2, 16.0),
+        "deepseek": (3.0, 12.0),
         "gemini": (8.0, 24.0),
-        "dashscope": (0.03, 0.06),
-        "siliconflow": (2.0, 4.0),
         "custom": (2.0, 4.0),
     }
 
+    @classmethod
+    def _peak_multiplier(cls, provider: str, now: Any = None) -> float:
+        """峰谷定价系数。DeepSeek 在北京时间 9-12、14-18 点单价翻倍。
+
+        预算护栏与用量统计都要按**实际计费**算——按平时价记账会在高峰期
+        少记一半，护栏形同虚设。
+        """
+        if provider not in cls._PEAK_PROVIDERS:
+            return 1.0
+        import datetime
+        if now is None:
+            now = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=8)))
+        hour = now.hour
+        for start, end in cls._PEAK_HOURS:
+            if start <= hour < end:
+                return cls._PEAK_MULTIPLIER
+        return 1.0
+
     def _price_for(self, provider: str, model: str) -> tuple[float, float]:
         exact = self._API_PRICES.get((provider, (model or "").lower()))
-        if exact is not None:
-            return exact
-        return self._API_PRICES_PER_M.get(provider, self._API_PRICES_PER_M["custom"])
+        if exact is None:
+            exact = self._API_PRICES_PER_M.get(provider, self._API_PRICES_PER_M["custom"])
+        mult = self._peak_multiplier(provider)
+        return (exact[0] * mult, exact[1] * mult) if mult != 1.0 else exact
     # ── 智能分槽 ────────────────────────────────────────────────────
     _ALWAYS_FAST_TASKS = frozenset({"enrich", "doc"})
     _ALWAYS_STRONG_TASKS = frozenset({"generate", "spec", "problem"})
@@ -480,6 +567,9 @@ class AIRouter:
             "deepseek": "APEX_DEEPSEEK_KEY",
             "gemini": "APEX_GEMINI_KEY",
             "zhipu": "APEX_ZHIPU_KEY",
+            "qwen": "APEX_QWEN_KEY",
+            "doubao": "APEX_DOUBAO_KEY",
+            "agnes": "APEX_AGNES_KEY",
         }
         env_val = os.environ.get(env_map.get(provider, ""), "").strip()
         if env_val:
@@ -665,7 +755,14 @@ class AIRouter:
 
     @property
     def vision_api_key(self) -> str:
-        return (getattr(self.config, "vision_api_key", "") or "") or self.api_key
+        explicit = (getattr(self.config, "vision_api_key", "") or "").strip()
+        if explicit:
+            return explicit
+        # 留空 = 用**视觉供应商自己**的 Key（同家时 _provider_key 自然回落主 Key）。
+        # 此前无条件回落 self.api_key：主=Kimi、视觉=智谱（免费视觉）时会把
+        # Kimi 的 Key 发到智谱端点 → 必然 401，而界面只显示"视觉未就绪"，
+        # 毫无线索。跨供应商配置是常态（文本用付费、视觉用免费），必须按家取钥。
+        return self._provider_key(self.vision_provider)
 
     @property
     def vision_base_url(self) -> str:
@@ -681,10 +778,72 @@ class AIRouter:
             return model
         return self._API_PRESET_MODELS.get(self.vision_provider, {}).get("vision", "")
 
+    @classmethod
+    def vision_capable_providers(cls) -> frozenset[str]:
+        """有视觉能力的供应商 = 预设表里 vision 槽非空的那些（唯一事实源）。
+
+        settings.py 的下拉与校验都从这里派生，不再各存一份清单——两份清单
+        各自演化正是"DeepSeek 被列进视觉供应商"这类错误的来源。custom 由
+        用户自填模型名，视为可用（自负其责）。
+        """
+        return frozenset(
+            {p for p, m in cls._API_PRESET_MODELS.items() if m.get("vision")} | {"custom"}
+        )
+
     @property
     def vision_ready(self) -> bool:
+        # 供应商本身没有视觉模型时一律判否——否则用户手填一个模型名就能让
+        # 界面显示"已就绪"，而每次调用都在上游 404/400。
+        if self.vision_provider not in self.vision_capable_providers():
+            return False
         return (self.api_enabled and bool(self.vision_api_key)
                 and bool(self.vision_model) and bool(self.vision_base_url))
+
+    def _read_health_probe(self) -> dict[str, Any] | None:
+        """读取定时探针写下的供应商健康快照（不可用时返回 None，绝不抛错）。"""
+        try:
+            import json as _json
+            from pathlib import Path as _Path
+            data_dir = getattr(self.config, "data_dir", None)
+            if not data_dir:
+                return None
+            f = _Path(data_dir) / "ai_health.json"
+            if not f.is_file():
+                return None
+            raw = _json.loads(f.read_text(encoding="utf-8"))
+            return {
+                "checked_at": raw.get("checked_at", ""),
+                "all_down": bool(raw.get("all_down")),
+                "usable_providers": raw.get("usable_providers") or [],
+                "providers": {k: {"status": v.get("status"), "latency": v.get("latency"),
+                                  "alarm": v.get("alarm", False)}
+                              for k, v in (raw.get("providers") or {}).items()},
+            }
+        except Exception:  # noqa: BLE001
+            return None
+
+    def vision_reason(self) -> str:
+        """视觉不可用的**具体原因**（可直接展示给管理员）。就绪时返回空串。
+
+        此前设置页只显示"未配置"三个字：主供应商是 DeepSeek（无视觉能力）
+        时视觉永远不可用，而界面完全不说为什么，用户只能反复重填 Key。
+        """
+        if self.vision_ready:
+            return ""
+        if not self.api_enabled:
+            return "AI 总开关已关闭"
+        prov = self.vision_provider
+        if prov not in self.vision_capable_providers():
+            following = "（跟随主供应商）" if not (getattr(self.config, "vision_provider", "") or "") else ""
+            return (f"{prov}{following} 不提供视觉模型，拍照录题/扫描件识别无法使用。"
+                    f"请在「视觉供应商」单独选一家——智谱 glm-4.6v-flash 免费")
+        if not self.vision_api_key:
+            return "缺视觉 Key（留空则共用主 Key，但主 Key 不一定属于该视觉供应商）"
+        if not self.vision_model:
+            return f"{prov} 没有可用的视觉模型预设，请手填模型名"
+        if not self.vision_base_url:
+            return f"{prov} 缺 base_url"
+        return "视觉未就绪"
 
     # ---------- 路由决策 ----------
 
@@ -768,14 +927,17 @@ class AIRouter:
                 for m in self._PROVIDER_FALLBACK_MODELS.get(self.api_provider, ())
                 if m != primary[1]]
 
+        # 熔断中：先换供应商（同厂备用与主力共享账号限流，换厂才是真逃生），
+        # 换不成再退同厂备用，最后才回主力。平时反过来：主力优先，兜底垫后。
+        cheap = self._cheap_chain(exclude_provider=self.api_provider)
         if cooling:
-            raw_api.append(self._CHAIN_FLASH)
+            raw_api.extend(cheap)
             raw_api.extend(alts)
             raw_api.append(primary)
         else:
             raw_api.append(primary)
             raw_api.extend(alts)
-            raw_api.append(self._CHAIN_FLASH)
+            raw_api.extend(cheap)
 
         if is_proof or is_hard:
             raw_api.append(primary)
@@ -1543,7 +1705,7 @@ class AIRouter:
             engine = f"云端 API({self.api_provider})"
         else:
             engine = "未配置"
-        providers_ready = [p for p in ("zhipu", "deepseek", "gemini")
+        providers_ready = [p for p in ("agnes", "zhipu", "qwen", "doubao", "deepseek", "gemini")
                            if self._provider_ready(p)]
         return {
             "engine": engine,
@@ -1562,12 +1724,18 @@ class AIRouter:
             "workhorse_model": self.api_model,
             "workhorse_ready": self.api_ready,
             "providers_ready": providers_ready,
+            # 最近一次健康探针结果（scripts/ai_health_check.py 定时写入）。
+            # 没有探针文件时为 None——设置页据此区分"没探测过"与"探测到全挂"。
+            "ai_health": self._read_health_probe(),
+            # 稳定英文键 = 前后端契约（settings.js 按键取值，中文标签在前端）。
+            # 历史教训：这里曾用中文短语当键名，两侧各自措辞演化后四个键
+            # 三个对不上，设置页分槽面板恒显示"—/未配置"。禁止再用自然语言做键。
             "routing": {
-                "省费任务(Ollama优先)": self.ollama_model if ollama_ok else "未配置",
-                "判题/压轴(API优先)": strong.model or strong.reason,
-                "日常轻量(fast)": fast.model or fast.reason,
-                "证明兜底": self._CHAIN_PROOF[1] if self._provider_ready(self._CHAIN_PROOF[0]) else "未配置(可选)",
-                "视觉(拍照/OCR)": self.vision_model if self.vision_ready else "未配置",
+                "ollama": self.ollama_model if ollama_ok else "",
+                "strong": strong.model or strong.reason,
+                "fast": fast.model or fast.reason,
+                "proof": self._CHAIN_PROOF[1] if self._provider_ready(self._CHAIN_PROOF[0]) else "",
+                "vision": self.vision_model if self.vision_ready else "",
             },
             "cache": self._cache.stats,
             "load": {
@@ -1584,6 +1752,9 @@ class AIRouter:
                 "model_fast": self.api_model_for("fast"),
                 "vision_ready": self.vision_ready,
                 "vision_model": self.vision_model,
+                "vision_reason": self.vision_reason(),
+                # 峰谷计价：>1 表示当前时段单价上浮，批量任务应排到夜间
+                "peak_multiplier": self._peak_multiplier(self.api_provider),
                 "key_set": bool(self.api_key),
                 "budget_exceeded": self._budget_exceeded(),
                 "queue_depth": self._guard.queue_depth,

@@ -797,41 +797,10 @@ async function fetchEnrichment(qid, userAnswer) {
   if (out) setTimeout(() => renderMath(el), 100);
 }
 
-function showToast(msg, type = 'info') {
-  let toast = document.querySelector('.toast');
-  if (!toast) {
-    toast = document.createElement('div');
-    toast.className = 'toast';
-    document.body.appendChild(toast);
-  }
-  
-  // 根据类型设置颜色
-  const colors = {
-    info: '',
-    success: 'border-color: rgba(69,179,132,.3); background: rgba(69,179,132,.08); color: var(--emerald);',
-    error: 'border-color: rgba(224,112,112,.3); background: rgba(224,112,112,.08); color: var(--rose);',
-    warning: 'border-color: rgba(217,161,63,.3); background: rgba(217,161,63,.08); color: var(--amber);',
-  };
-  toast.style.cssText = colors[type] || '';
-  
-  toast.textContent = msg;
-  toast.style.display = 'block';
-  toast.style.opacity = '1';
-  toast.style.animation = 'slideUp .25s ease';
-  
-  // 清除之前的定时器
-  if (toast._timer) clearTimeout(toast._timer);
-  
-  toast._timer = setTimeout(() => {
-    toast.style.transition = 'opacity .2s ease, transform .2s ease';
-    toast.style.opacity = '0';
-    toast.style.transform = 'translateY(10px)';
-    setTimeout(() => {
-      toast.style.display = 'none';
-      toast.style.transform = '';
-    }, 200);
-  }, 2500);
-}
+// showToast 的规范实现在 app.js（textContent 防 XSS + .show 类过渡 + 错误 5s）。
+// 此处曾有一份行为不一致的重复定义——后加载的页面脚本会静默劫持全局同名
+// 函数，全站 toast 都被改行为。跨文件顶层重名是本项目的历史白屏/劫持杀手，
+// 新增全局函数前先跑 scratchpad 的 integrity_sweep。
 
 async function loadHint() {
   if (!S.question) return;

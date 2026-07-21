@@ -26,6 +26,9 @@ _KEY_FILENAMES: dict[str, str] = {
     "vision": "vision_key.enc",
     "deepseek": "deepseek_key.enc",   # 瀑布链副供应商（压轴档）
     "gemini": "gemini_key.enc",       # 瀑布链副供应商（证明档）
+    "qwen": "qwen_key.enc",           # 通义千问（阿里云百炼）
+    "doubao": "doubao_key.enc",       # 豆包（火山方舟）
+    "agnes": "agnes_key.enc",         # Agnes AI（免费主力）
 }
 # kind → config 字段名（set/load 时回填）
 _KEY_FIELDS: dict[str, str] = {
@@ -33,6 +36,9 @@ _KEY_FIELDS: dict[str, str] = {
     "vision": "vision_api_key",
     "deepseek": "deepseek_api_key",
     "gemini": "gemini_api_key",
+    "qwen": "qwen_api_key",
+    "doubao": "doubao_api_key",
+    "agnes": "agnes_api_key",
 }
 
 # 2026-07-24 起 DeepSeek 停用的旧模型名：迁移时一律清空，让供应商预设接管。
@@ -84,6 +90,9 @@ _ENV_OVERRIDE_MAP: dict[str, str] = {
     "vision_provider": "APEX_VISION_PROVIDER",
     "vision_api_key": "APEX_VISION_API_KEY",
     "vision_model": "APEX_VISION_MODEL",
+    "qwen_api_key": "APEX_QWEN_KEY",
+    "doubao_api_key": "APEX_DOUBAO_KEY",
+    "agnes_api_key": "APEX_AGNES_KEY",
     "embed_provider": "APEX_EMBED_PROVIDER",
     "embed_model": "APEX_EMBED_MODEL",
     "ui_theme": "APEX_UI_THEME",
@@ -139,12 +148,16 @@ def _migrate_legacy_fields(raw: dict[str, Any]) -> tuple[dict[str, Any], bool]:
     # v8.0：本地模型字段已复活（CPU Ollama 混合架构），不再清除。
     # 旧字段 api_overflow_threshold / prefer_local_model 仍废弃。
 
-    # v5.8：默认供应商从 deepseek 切换为 zhipu（GLM-4.7-Flash 永久免费）。
-    # 存量用户如果 api_provider 仍是 deepseek 且未自定义模型，自动迁移为 zhipu。
-    # 幂等：已经是 zhipu 或用户主动配过自定义模型的不受影响。
-    if raw.get("api_provider") == "deepseek" and not raw.get("api_model"):
-        raw["api_provider"] = "zhipu"
-        changed = True
+    # v8.3 已删除的危险迁移：曾有一条「api_provider==deepseek 且 api_model 为空
+    # → 自动改成 zhipu」的规则（v5.8 换默认供应商时写的）。它有两个致命问题：
+    #   1. 只翻 provider，**不动 api_key / api_model_fast**——用户拿着 DeepSeek
+    #      的 Key，配置却被改成 zhipu，fast 槽仍是 deepseek-v4-flash，于是变成
+    #      「用 DeepSeek 的 Key 去智谱端点点名要 deepseek 模型」，全线 401/404。
+    #   2. 触发条件是「模型名为空」，而清空模型名恰恰是**回到供应商预设**的正常
+    #      操作——用户每做一次这个正常操作就被静默换掉供应商。
+    # 实测复现：把 api_model 从 deepseek-v4-pro 清空后，判题链变成
+    # [('zhipu', 'deepseek-v4-flash')]。默认值该由 AppConfig 的字段默认负责，
+    # 迁移逻辑不该改写用户显式配过的供应商。
 
     return raw, changed
 

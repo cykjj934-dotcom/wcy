@@ -1,0 +1,16 @@
+{
+  "hooks": {
+    "Stop": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "cd \"$CLAUDE_PROJECT_DIR\" && if git status --porcelain -- 'apex-*' scripts 2>/dev/null | grep -q .; then .venv/bin/python scripts/gen_audit_doc.py >/dev/null 2>&1 && echo '审计文档已同步：docs/Apex软件审计文档.docx'; fi",
+            "timeout": 300
+          }
+        ]
+      }
+    ]
+  }
+}

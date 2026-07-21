@@ -109,6 +109,95 @@ class TestSettings:
         assert data["ok"] is True
 
 
+class TestProviderRegistry:
+    """v8.3：供应商口径唯一 + 低价供应商接入 + 视觉能力门禁 + 峰谷计价。"""
+
+    def test_provider_lists_consistent(self, client):
+        """settings 的供应商清单与 cockpit 注册表必须一致（custom 除外）。"""
+        from apex_web.api.settings import _PROVIDER_META
+        from apex_web.core.cockpit import AIRouter
+        ui = {p["id"] for p in _PROVIDER_META} - {"custom"}
+        assert ui == set(AIRouter._API_PRESET_MODELS)
+        assert ui == set(AIRouter._API_DEFAULT_BASE_URLS)
+        # 每家供应商都有同厂回退（主力被限流时的第一退路）
+        assert ui <= set(AIRouter._PROVIDER_FALLBACK_MODELS)
+
+    def test_cheap_providers_wired(self, client):
+        """通义/豆包（¥0.2 输入 / ¥2 输出档）全链路接线。"""
+        from apex_web.core.cockpit import AIRouter
+        assert AIRouter._API_DEFAULT_BASE_URLS["qwen"].startswith("https://dashscope.aliyuncs.com")
+        assert AIRouter._API_DEFAULT_BASE_URLS["doubao"].startswith("https://ark.cn-beijing.volces.com")
+        for prov in ("qwen", "doubao"):
+            preset = AIRouter._API_PRESET_MODELS[prov]
+            assert preset["strong"] and preset["fast"] and preset["vision"]
+            # 价目表必须覆盖全部预设模型——缺一条就会退到供应商兜底高价，
+            # 预算护栏按虚高价算，看着像超支其实没花那么多
+            for slot in ("strong", "fast", "vision"):
+                assert (prov, preset[slot]) in AIRouter._API_PRICES
+        ac = client.get("/api/settings/").json()["ai_config"]
+        ids = {p["id"] for p in ac["providers"]}
+        assert {"qwen", "doubao"} <= ids and "kimi" not in ids
+        assert "qwen_api_key_masked" in ac and "doubao_api_key_masked" in ac
+
+    def test_defaults_are_the_cheap_tier(self, client):
+        """默认预设必须是便宜档：strong 槽不得默认 DeepSeek V4-Pro（贵约 5 倍）。"""
+        from apex_web.core.cockpit import AIRouter
+        assert AIRouter._API_PRESET_MODELS["deepseek"]["strong"] == "deepseek-v4-flash"
+        # 智谱默认模型必须是在售的（glm-4.5-flash 已于 2026-01-30 下线）
+        assert AIRouter._API_PRESET_MODELS["zhipu"]["strong"] == "glm-4.7-flash"
+        for slot in ("strong", "fast", "vision"):
+            assert "4.5-flash" not in AIRouter._API_PRESET_MODELS["zhipu"][slot]
+        # 免费视觉档：智谱视觉预设必须零价
+        assert AIRouter._API_PRICES[("zhipu", AIRouter._API_PRESET_MODELS["zhipu"]["vision"])] == (0.0, 0.0)
+
+    def test_peak_pricing_doubles_deepseek_only(self, client):
+        """DeepSeek 峰谷定价：9-12 / 14-18 点单价翻倍，其它供应商不受影响。"""
+        import datetime
+        from apex_web.core.cockpit import AIRouter
+        tz = datetime.timezone(datetime.timedelta(hours=8))
+        peak = datetime.datetime(2026, 7, 20, 10, 0, tzinfo=tz)
+        off = datetime.datetime(2026, 7, 20, 3, 0, tzinfo=tz)
+        assert AIRouter._peak_multiplier("deepseek", peak) == 2.0
+        assert AIRouter._peak_multiplier("deepseek", off) == 1.0
+        # 边界：12 点整已出高峰，14 点整进高峰
+        assert AIRouter._peak_multiplier("deepseek", peak.replace(hour=12)) == 1.0
+        assert AIRouter._peak_multiplier("deepseek", peak.replace(hour=14)) == 2.0
+        # 只有 DeepSeek 实行峰谷
+        for prov in ("zhipu", "qwen", "doubao", "gemini"):
+            assert AIRouter._peak_multiplier(prov, peak) == 1.0
+
+    def test_deepseek_never_a_vision_provider(self, client):
+        """DeepSeek 没有视觉能力：预设为空 + 下拉标志 False + 后端硬拒。"""
+        from apex_web.api.settings import _providers, _vision_providers
+        from apex_web.core.cockpit import AIRouter
+        assert AIRouter._API_PRESET_MODELS["deepseek"]["vision"] == ""
+        assert "deepseek" not in _vision_providers()
+        ds = next(p for p in _providers() if p["id"] == "deepseek")
+        assert ds["vision"] is False
+        r = client.post("/api/settings/", json={"vision_provider": "deepseek"})
+        assert r.status_code == 200
+        body = r.json()
+        assert body["ok"] is False and any("视觉" in e for e in body["errors"])
+
+    def test_vision_provider_accepts_capable_and_empty(self, client):
+        assert client.post("/api/settings/", json={"vision_provider": "zhipu"}).json()["ok"]
+        assert client.post("/api/settings/", json={"vision_provider": "qwen"}).json()["ok"]
+        assert client.post("/api/settings/", json={"vision_provider": ""}).json()["ok"]
+
+    def test_model_name_rejected_as_key(self, client):
+        """把模型名填进 Key 框必须被拦（反向门禁覆盖新供应商前缀）。"""
+        for field, val in (("qwen_api_key", "qwen3.5-flash"),
+                           ("doubao_api_key", "doubao-seed-2-0-mini-260215")):
+            body = client.post("/api/settings/", json={field: val}).json()
+            assert body["ok"] is False and any("模型名" in e for e in body["errors"])
+
+    def test_routing_uses_stable_keys(self, client):
+        """路由分槽用稳定英文键（strong/fast/proof/vision/ollama）——
+        中文短语当键名的年代结束了（前后端各自措辞演化必然错位）。"""
+        routing = client.get("/api/settings/").json()["routing"]
+        assert set(routing) == {"strong", "fast", "proof", "vision", "ollama"}
+
+
 class TestPractice:
     def test_get_question_random(self, client):
         r = client.get("/api/practice/question?mode=random")
@@ -323,26 +412,20 @@ class TestKnowledgeGraphAPI:
         avg_masteries = [c["avg_mastery"] for c in data["categories"]]
         assert avg_masteries == sorted(avg_masteries)
 
-    def test_knowledge_graph_shape(self, client):
-        r = client.get("/api/knowledge-graph/")
+    def test_force_graph_and_insights_removed(self, client):
+        """v8.2：力导向图与图论洞察端点已删——图谱页只回答"哪里弱、去练什么"。"""
+        assert client.get("/api/knowledge-graph/").status_code in (404, 405)
+        assert client.get("/api/knowledge-graph/insights").status_code == 404
+
+    def test_weak_actions_shape(self, client):
+        r = client.get("/api/knowledge-graph/weak-actions")
         assert r.status_code == 200
         data = r.json()
-        assert "nodes" in data and "links" in data and "stats" in data
-        assert data["nodes"]
-        node = data["nodes"][0]
-        assert node["kind"] in ("question", "knowledge")
-        assert "color" in node and "size" in node
-
-    def test_knowledge_graph_filter_by_category(self, client):
-        r = client.get("/api/knowledge-graph/?category=函数与导数")
-        assert r.status_code == 200
-
-    def test_insights_shape(self, client):
-        r = client.get("/api/knowledge-graph/insights")
-        assert r.status_code == 200
-        data = r.json()
-        for key in ("hubs", "isolated", "isolated_count", "communities", "weak_points"):
+        for key in ("weak_subs", "due_reviews", "mistakes_pending"):
             assert key in data
+        # 薄弱清单与专项面板同口径：每项都带直连专项训练所需的字段
+        for w in data["weak_subs"]:
+            assert "category" in w and "name" in w and "accuracy" in w
 
 
 class TestMiddleware:
@@ -444,6 +527,93 @@ class TestCourses:
         assert r.status_code == 200
         for q in r.json():
             assert q["category"] == "函数与导数"
+
+
+class TestLessonNoteHomework:
+    """v8.9：课堂笔记 OCR 自动出题——用户诉求"上传笔记后不用再手动选题布置作业"。
+
+    真实 OCR 需要活的视觉 API，测试环境 mock 掉 doc_import 的 OCR 抽取，
+    只验证"抽出文本之后"的管线（规则切题→入库→追加挂载）与端点契约，
+    这部分和真实视觉调用无关，可以稳定测试。
+    """
+
+    def _make_lesson(self, client) -> tuple[int, int]:
+        r = client.post("/api/courses/", json={"title": "笔记出题测试课程", "category": "函数与导数"})
+        cid = r.json()["id"]
+        payload = b"\x00\x00\x00\x18ftypmp42" + b"x" * 512
+        r = client.post(f"/api/courses/{cid}/lessons", data={"title": "测试课时"},
+                        files={"video": ("l.mp4", payload, "video/mp4")})
+        return cid, r.json()["lesson_id"]
+
+    def test_add_lesson_questions_appends_without_wiping(self, client):
+        """核心诉求点：AI 从笔记出的题追加挂载，不能把老师手动选的题挤掉。"""
+        from apex_web.core.courses import add_lesson_questions, set_lesson_questions
+        from apex_web.api.context import get_main_db
+        db = get_main_db()
+        cid, lid = self._make_lesson(client)
+        pool = client.get("/api/courses/question-pool?limit=4").json()
+        manual_ids = [q["id"] for q in pool[:2]]
+        ai_ids = [q["id"] for q in pool[2:4]]
+        set_lesson_questions(db, lid, manual_ids)
+        n = add_lesson_questions(db, lid, ai_ids)
+        assert n == len(ai_ids)
+        final = [q["id"] for q in client.get(f"/api/courses/lessons/{lid}/questions").json()]
+        assert set(manual_ids) <= set(final), "追加操作不能把手动选的题挤掉"
+        assert set(ai_ids) <= set(final)
+
+    def test_add_lesson_questions_skips_duplicates(self, client):
+        from apex_web.core.courses import add_lesson_questions, set_lesson_questions
+        from apex_web.api.context import get_main_db
+        db = get_main_db()
+        _, lid = self._make_lesson(client)
+        pool = client.get("/api/courses/question-pool?limit=2").json()
+        qids = [q["id"] for q in pool]
+        set_lesson_questions(db, lid, qids)
+        # 再次追加同一批题——应该全部跳过（已经挂过了）
+        n = add_lesson_questions(db, lid, qids)
+        assert n == 0
+
+    def test_generate_homework_requires_admin(self, client, student_client):
+        _, lid = self._make_lesson(client)
+        r = student_client.post(f"/api/courses/lessons/{lid}/notes/1/generate-homework")
+        assert r.status_code == 403
+
+    def test_generate_homework_404_on_missing_note(self, client):
+        _, lid = self._make_lesson(client)
+        r = client.post(f"/api/courses/lessons/{lid}/notes/999999/generate-homework")
+        assert r.status_code in (404, 422)
+
+    def test_generate_homework_pipeline_after_ocr(self, client, monkeypatch):
+        """mock 掉 OCR 抽取本身，验证"抽出文本之后"的整条链路真实可用：
+        规则切题→入库→自动挂载到本课时作业（追加，不影响已有的）。"""
+        from apex_web.core import doc_import
+        from apex_web.core.courses import set_lesson_questions
+        from apex_web.api.context import get_main_db
+
+        db = get_main_db()
+        _, lid = self._make_lesson(client)
+        pool = client.get("/api/courses/question-pool?limit=1").json()
+        set_lesson_questions(db, lid, [q["id"] for q in pool])  # 模拟老师已手动选了一道
+        before = {q["id"] for q in client.get(f"/api/courses/lessons/{lid}/questions").json()}
+
+        ocr_text = ("1. 求函数 $f(x)=x^2+2x+1$ 的最小值。\n【答案】$0$\n"
+                   "2. 已知等差数列 $\\{a_n\\}$ 首项为 $1$，公差为 $2$，求 $a_5$。\n【答案】$9$\n")
+        monkeypatch.setattr(doc_import, "extract_text_with_vision_fallback",
+                            lambda filename, data: ocr_text)
+
+        # 走真实上传接口拿到合法 note_id（笔记文件确实落盘）
+        r = client.post(f"/api/courses/lessons/{lid}/notes",
+                        files={"file": ("note.png", b"\x89PNG\r\n\x1a\n" + b"x" * 100, "image/png")})
+        note_id = r.json()["note_id"]
+
+        r = client.post(f"/api/courses/lessons/{lid}/notes/{note_id}/generate-homework")
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body["ok"] and body["created"] == 2 and body["attached"] == 2
+
+        after = {q["id"] for q in client.get(f"/api/courses/lessons/{lid}/questions").json()}
+        assert before <= after, "老师手动选的题不能被笔记出题覆盖掉"
+        assert len(after) == len(before) + 2
 
 
 class TestAuth:
@@ -758,8 +928,45 @@ class TestExamPapers:
         papers2 = client.get("/api/exam/papers").json()["papers"]
         mine2 = next(p for p in papers2 if p["id"] == pid)
         assert mine2["last_result"] is not None
-
         assert client.delete(f"/api/exam/papers/{pid}").json()["ok"]
+
+
+class TestExamPaperJSONImport:
+    """v8.8：JSON 导入整卷此前完全没有测试覆盖——正是这个盲区让两道题干是
+    字面量"填空题题干"/"题干（支持 $LaTeX$）"的占位符文本混进了真实题库
+    （source=exam_import，2026-07-19 导入，零学生作答但带着真实分类展示给
+    所有人，直到本轮人工审计才发现）。"""
+
+    def test_rejects_placeholder_length_content(self, client):
+        r = client.post("/api/exam/papers/import", json={
+            "title": "占位符回归测试卷",
+            "questions": [{"content": "填空题题干", "answer": "1", "question_type": "fill"}],
+        })
+        assert r.status_code != 200
+        assert "过短" in r.text or "疑似" in r.text
+
+    def test_accepts_real_length_content(self, client):
+        r = client.post("/api/exam/papers/import", json={
+            "title": "正常长度回归测试卷",
+            "questions": [{"content": "求函数 $f(x)=x^2+1$ 在 $x=1$ 处的导数值。",
+                          "answer": "$2$", "question_type": "fill"}],
+        })
+        assert r.status_code == 200, r.text
+        assert r.json()["question_count"] == 1
+
+    def test_bad_row_rejects_whole_paper(self, client):
+        """坏行整卷拒绝——不能只导进去一半、留下断头试卷。"""
+        before = client.get("/api/exam/papers").json()["papers"]
+        r = client.post("/api/exam/papers/import", json={
+            "title": "部分占位符回归测试卷",
+            "questions": [
+                {"content": "求函数 $f(x)=x^2+1$ 在 $x=1$ 处的导数值。", "answer": "$2$"},
+                {"content": "占位符", "answer": "1"},
+            ],
+        })
+        assert r.status_code != 200
+        after = client.get("/api/exam/papers").json()["papers"]
+        assert len(after) == len(before), "坏行应导致整卷不入库，不能留下半张卷子"
 
     def test_paper_create_requires_admin(self, student_client):
         r = student_client.post("/api/exam/papers", json={
@@ -1030,6 +1237,62 @@ class TestPureQuestionImport:
         assert s.status_code == 200 and "missing" in s.json()
 
 
+class TestExpandQuestionsJob:
+    """v8.7：批量扩充选择/填空/解答题——覆盖度门禁的正式后台任务（非脚本）。"""
+
+    def test_endpoints_admin_only(self, client, student_client):
+        assert student_client.post("/api/questions/expand-questions", json={}).status_code == 403
+        assert student_client.get("/api/questions/expand-questions/status").status_code == 403
+        assert student_client.delete("/api/questions/expand-questions").status_code == 403
+
+    def test_status_shape(self, client):
+        s = client.get("/api/questions/expand-questions/status")
+        assert s.status_code == 200
+        body = s.json()
+        for key in ("running", "total", "done", "created_total", "failed", "pending_targets"):
+            assert key in body
+
+    def test_cancel_without_running_job_404s(self, client):
+        r = client.get("/api/questions/expand-questions/status")
+        if not r.json()["running"]:
+            assert client.delete("/api/questions/expand-questions").status_code == 404
+
+    def test_expand_targets_excludes_umbrella_nodes(self, client):
+        """伞节点（name==category 的顶层占位符）不该被当成出题目标——
+        对着笼统分类名出题，提示词目标模糊，产出质量差。"""
+        from apex_web.api.question_family import _expand_targets
+        from apex_web.api.context import get_main_db
+        from apex_db.crud import knowledge as knowledge_crud
+        from apex_db.models import KnowledgeTag
+        db = get_main_db()
+        knowledge_crud.create(db, KnowledgeTag(name="伞节点扩充测试", category="伞节点扩充测试"))
+        targets = _expand_targets(db, min_per_target=999)  # 阈值拉满，必然命中所有零题知识点
+        assert not any(t["name"] == "伞节点扩充测试" for t in targets)
+
+    def test_expand_targets_orders_by_scarcity(self, client):
+        """题量最少的知识点应排在最前面（优先补最缺的）。"""
+        from apex_web.api.question_family import _expand_targets
+        from apex_web.api.context import get_main_db
+        db = get_main_db()
+        targets = _expand_targets(db, min_per_target=999)
+        counts = [t["current"] for t in targets]
+        assert counts == sorted(counts)
+
+    def test_delete_named_routes_not_shadowed_by_bare_qid(self, client):
+        """回归锁定：DELETE /{qid} 若不加 :int 类型约束，会按注册顺序抢先
+        吞掉所有后注册的具名 DELETE 路由（"expand-questions"当 qid 转 int
+        失败 → 422），而不是路由到真正的取消逻辑。
+
+        实测确认过本 bug 曾同时让 4 个管理员"停止任务"按钮悄悄失效：
+        重生成配图、知识点标注、AI补答案、批量出题——用户点了以为在停，
+        请求其实从未到达对应处理函数。修法是给路径参数标类型 `{qid:int}`，
+        让路由匹配阶段本身拒绝非数字段，与后续路由的注册顺序无关。"""
+        for path in ("/api/questions/regenerate-figures", "/api/questions/tag-knowledge",
+                    "/api/questions/generate-answers", "/api/questions/expand-questions"):
+            r = client.delete(path)
+            assert r.status_code != 422, f"{path} 被 DELETE /{{qid}} 吞掉了（类型约束回归）"
+
+
 class TestAnswerGenValidation:
     def test_choice_answer_must_match_options(self):
         from apex_web.core.answer_gen import validate_answer
@@ -1124,6 +1387,77 @@ class TestAIGenerate:
         r2 = client.post("/api/practice/generate", json={"category": "冷却测试", "count": 1}).json()
         # 第二次立刻调用必然落在冷却期（无论第一次成败）
         assert r2["ok"] is False and "秒" in r2.get("reason", "")
+
+
+class TestBulkExpansionSupport:
+    """v8.7：批量扩充选择/填空/解答题的支撑逻辑（自纠出题管线的扩展点）。"""
+
+    def test_skip_cooldown_bypasses_rate_limit(self, client):
+        """批量脚本按知识点顺序调用，不该被前端防抖机制拦住。"""
+        from apex_web.core import ai_generate
+        from apex_web.api.context import get_main_db
+        db = get_main_db()
+        r1 = ai_generate.generate_for_topic(
+            db, category="冷却旁路测试", count=1, use_web=False, skip_cooldown=True)
+        r2 = ai_generate.generate_for_topic(
+            db, category="冷却旁路测试", count=1, use_web=False, skip_cooldown=True)
+        # 两次都应该走到"AI 输出解析"这一步而不是被冷却拦下
+        # （测试环境 _complete 被 mock，具体成败不重要，只要不是冷却原因）
+        assert "冷却" not in (r1.get("reason") or "")
+        assert "冷却" not in (r2.get("reason") or "")
+
+    def test_validate_item_rejects_bloated_solution_answer(self):
+        """解答题 answer 字段超长——模型把解题过程错塞进了结论字段，必须拒收。"""
+        from apex_web.core.ai_generate import _validate_item
+        bloated = {"content": "求证：某高考解答题" * 2, "answer": "过程" * 250,
+                   "question_type": "solution"}
+        assert _validate_item(bloated) is None
+
+    def test_validate_item_extracts_solution_field(self):
+        """解答题的完整解题过程要被提取出来（此前只存最终结论，过程丢失）。"""
+        from apex_web.core.ai_generate import _validate_item
+        item = {"content": "求 $f(x)=x^2$ 在 $x=1$ 处的导数值", "answer": "$2$",
+                "question_type": "solution", "solution": "由 $f'(x)=2x$，代入 $x=1$ 得 $2$。"}
+        out = _validate_item(item)
+        assert out is not None
+        assert "2x" in out["solution"]
+
+    def test_build_prompt_accepts_custom_type_mix(self):
+        """批量扩充可强制单一题型（如定向补选择题），不依赖默认混搭措辞。"""
+        from apex_web.core.ai_generate import _build_prompt
+        custom = "只出单选题，不要填空题。"
+        prompt = _build_prompt("数列", "等比数列", 3, [], [], type_mix=custom)
+        assert custom in prompt
+        default_prompt = _build_prompt("数列", "等比数列", 3, [], [])
+        assert "题型混搭" in default_prompt
+
+    def test_link_to_named_knowledge_matches_exact_name(self, client):
+        """sub_category 精确命中知识点树时应建立 Q 矩阵关联（认知诊断的数据地基）。"""
+        from apex_web.core.ai_generate import _link_to_named_knowledge
+        from apex_web.api.context import get_main_db
+        from apex_db.crud import questions as questions_crud
+        from apex_db.crud import knowledge as knowledge_crud
+        from apex_db.models import Question, KnowledgeTag
+        db = get_main_db()
+        kp_id = knowledge_crud.create(db, KnowledgeTag(name="批量扩充测试知识点", category="函数与导数"))
+        qid = questions_crud.create(db, Question(
+            content="批量扩充关联测试题", answer="1", category="函数与导数",
+            question_type="fill"))
+        _link_to_named_knowledge(db, qid, "批量扩充测试知识点")
+        linked = [k.id for k in knowledge_crud.knowledge_for_question(db, qid)]
+        assert kp_id in linked
+
+    def test_link_to_named_knowledge_noop_on_no_match(self, client):
+        """未精确命中知识点树时静默跳过，不抛错、不误关联。"""
+        from apex_web.core.ai_generate import _link_to_named_knowledge
+        from apex_web.api.context import get_main_db
+        from apex_db.crud import questions as questions_crud
+        from apex_db.models import Question
+        db = get_main_db()
+        qid = questions_crud.create(db, Question(
+            content="无匹配知识点测试题", answer="1", category="函数与导数",
+            question_type="fill"))
+        _link_to_named_knowledge(db, qid, "这个知识点名字绝对不存在于知识点树")  # 不应抛错
 
 
 class TestFigureFilter:

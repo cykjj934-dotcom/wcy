@@ -160,15 +160,20 @@ class AdaptiveEngine:
         此前按 COALESCE(…, 0.0) 把"从没学过"恒排最前，与模型自身的
         先验口径（σ(θ)≈0.5）矛盾：未见过 ≠ 掌握为零。"""
         prior = self.model.prior_mastery()
+        # ⚠️ 必须查 knowledge_tags：全系统的知识点事实源是它（apex_db.crud.knowledge
+        # 的 _TABLE 就是 knowledge_tags，record_answer 存进 user_knowledge_states 的
+        # knowledge_point_id 也是它的主键）。knowledge_points 是一张更"理想"却
+        # 从未被填充的空表——此前这里 JOIN 空表，导致薄弱知识点推荐**永久返回空**，
+        # 认知诊断算出来的掌握度根本没有出口。写入端与读取端必须同一张表。
         rows = self._db.query_all(
-            "SELECT kp.id, kp.name, kp.domain, kp.module, uks.p_mastered "
-            "FROM knowledge_points kp "
-            "LEFT JOIN user_knowledge_states uks ON uks.knowledge_point_id = kp.id "
-            "ORDER BY COALESCE(uks.p_mastered, ?) ASC LIMIT ?",
+            "SELECT kt.id, kt.name, kt.category, uks.p_mastered "
+            "FROM knowledge_tags kt "
+            "LEFT JOIN user_knowledge_states uks ON uks.knowledge_point_id = kt.id "
+            "ORDER BY COALESCE(uks.p_mastered, ?) ASC, kt.question_count DESC LIMIT ?",
             (prior, top_n))
         return [
-            {"id": int(r["id"]), "name": r["name"], "domain": r["domain"],
-             "module": r["module"],
+            {"id": int(r["id"]), "name": r["name"],
+             "domain": r["category"], "module": r["category"],
              "p_mastered": float(r["p_mastered"]) if r["p_mastered"] is not None else round(prior, 3)}
             for r in rows
         ]

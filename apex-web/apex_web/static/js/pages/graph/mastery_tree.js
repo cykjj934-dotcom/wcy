@@ -90,6 +90,8 @@ function renderMasteryTree(el, data) {
   `;
   // 默认展开最薄弱的分类
   toggleKgCategory(0);
+  // 知识点名可能含 LaTeX（如"$\\log$ 运算"）——统一走 KaTeX 渲染
+  setTimeout(() => renderMath(el), 60);
 }
 
 function toggleKgCategory(i) {

@@ -18,6 +18,7 @@ from __future__ import annotations
 import base64
 import io
 import json
+import os
 import re
 from typing import Any
 
@@ -34,6 +35,16 @@ MAX_QUESTIONS_PER_IMPORT = 60
 # 选项行：A. xxx / A、xxx / (A) xxx / A：xxx
 _OPTION_LINE_RE = re.compile(r"^[\(（]?([A-F])[\)）]?[\s.、．:：]\s*(.+)$")
 _ANSWER_LETTERS_RE = re.compile(r"^[A-F]{1,4}$")
+
+# 图片/扫描件 OCR 共用提示词（PDF 逐页与整图单次识别都用它，口径统一）
+_OCR_PROMPT = (
+    "请精确识别图片中的所有文字，逐字转写，保持原始排版与分段。"
+    "所有数学内容一律用 LaTeX（行内 $...$，独立 $$...$$），"
+    "连单个变量/指数/分数/根号/区间也要包进 $...$。"
+    "完整保留中文标点（，。、；：？（））和公式内符号，一个都不要丢或改写；"
+    "看不清的字用 □ 占位，不要跳过。"
+    "只输出识别到的文字，不要加任何解释、注释或 ``` 代码围栏。"
+)
 
 
 def extract_text(filename: str, data: bytes) -> str:
@@ -143,19 +154,52 @@ def _docx_via_python_docx(data: bytes) -> str:
     return "\n".join(lines)
 
 
+_IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".webp", ".gif")
+_IMAGE_MIME = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+               ".webp": "image/webp", ".gif": "image/gif"}
+
+
 def extract_text_with_vision_fallback(filename: str, data: bytes) -> str:
-    """提取文本；扫描版 PDF 自动走 vision OCR（每页转图 → 视觉模型识别）。
+    """提取文本；扫描版 PDF / 图片一律走 vision OCR（图片没有"文本层"可提，
+    只能直接 OCR；PDF 优先抽文本层，抽不出才回退 OCR）。
 
     调用方（API 层）应用此函数替代 extract_text()，对调用方透明。
     pdf2image 需要系统安装 poppler（代码中做 graceful fallback）。
     """
+    name = (filename or "").lower()
+    if name.endswith(_IMAGE_EXTS):
+        if len(data) > MAX_UPLOAD_BYTES:
+            raise ValueError("文件超过 20MB 上限")
+        return _vision_ocr_image(data, _IMAGE_MIME[os.path.splitext(name)[1]])
     try:
         return extract_text(filename, data)
     except ValueError as exc:
-        if str(exc) != "SCANNED_PDF" or not (filename or "").lower().endswith(".pdf"):
+        if str(exc) != "SCANNED_PDF" or not name.endswith(".pdf"):
             raise  # 非扫描版 PDF 的其他错误，原样抛出
         _logger.info("PDF 文本抽取不足，尝试 vision OCR 回退")
         return _vision_ocr_pdf(data)
+
+
+def _vision_ocr_image(data: bytes, mime: str) -> str:
+    """单张图片 OCR（课堂笔记拍照场景：整页手写/打印题目）。"""
+    try:
+        from .cockpit import get_airouter
+        router = get_airouter()
+        if not router.vision_ready:
+            raise ValueError(
+                "图片 OCR 需要视觉模型支持：请在设置页配置视觉供应商（智谱 GLM-4V-Flash 免费）")
+    except Exception as exc:  # noqa: BLE001
+        raise ValueError(f"视觉 OCR 初始化失败：{exc}")
+
+    img_b64 = base64.b64encode(data).decode("ascii")
+    try:
+        text = router.complete_vision(img_b64, _OCR_PROMPT, mime=mime, timeout=90)
+    except Exception as exc:  # noqa: BLE001
+        raise ValueError(f"图片识别失败：{exc}")
+    cleaned = sanitize_math_text(text or "")
+    if len(cleaned) < 10:
+        raise ValueError("未能从图片中识别出足够内容，请检查图片清晰度")
+    return cleaned
 
 
 def _vision_ocr_pdf(data: bytes) -> str:
@@ -186,15 +230,6 @@ def _vision_ocr_pdf(data: bytes) -> str:
     if not images:
         raise ValueError("PDF 无有效页面")
 
-    ocr_prompt = (
-        "请精确识别图片中的所有文字，逐字转写，保持原始排版与分段。"
-        "所有数学内容一律用 LaTeX（行内 $...$，独立 $$...$$），"
-        "连单个变量/指数/分数/根号/区间也要包进 $...$。"
-        "完整保留中文标点（，。、；：？（））和公式内符号，一个都不要丢或改写；"
-        "看不清的字用 □ 占位，不要跳过。"
-        "只输出识别到的文字，不要加任何解释、注释或 ``` 代码围栏。"
-    )
-
     pages_text: list[str] = []
     for i, img in enumerate(images):
         buf = io.BytesIO()
@@ -202,7 +237,7 @@ def _vision_ocr_pdf(data: bytes) -> str:
         img_b64 = base64.b64encode(buf.getvalue()).decode("ascii")
         try:
             page_text = router.complete_vision(
-                img_b64, ocr_prompt, mime="image/jpeg", timeout=90
+                img_b64, _OCR_PROMPT, mime="image/jpeg", timeout=90
             )
             cleaned = sanitize_math_text(page_text or "")
             if cleaned:

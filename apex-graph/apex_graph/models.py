@@ -6,8 +6,6 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any
 
-import networkx as nx
-
 
 class NodeKind(str, Enum):
     """节点类型。"""
@@ -104,26 +102,5 @@ class GraphData:
     def get_node(self, node_id: str) -> Node | None:
         return self._index.get(node_id)
 
-    def to_networkx(self) -> nx.Graph:
-        """转换为无向 networkx 图（用于分析）。"""
-        g = nx.Graph()
-        for n in self.nodes:
-            g.add_node(n.id, label=n.label, kind=n.kind.value, size=n.size,
-                       color=n.color, category=n.category, mastery=n.mastery)
-        for e in self.edges:
-            g.add_edge(e.source, e.target, weight=e.weight, label=e.label,
-                       edge_type=e.edge_type)
-        return g
 
-
-@dataclass(slots=True)
-class Community:
-    """社区检测结果（一个知识聚类）。"""
-
-    id: int
-    node_ids: list[str]
-    label: str = ""
-
-    @property
-    def size(self) -> int:
-        return len(self.node_ids)
+# v8.2：Community（社区检测结果）已随 analysis.py 一并删除。
